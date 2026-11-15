@@ -107,6 +107,14 @@ async def scan_models_directory(models_dir: Path | None = None) -> dict[str, int
         existing_rows = await db.execute_fetchall("SELECT * FROM models;")
         existing_by_path = {r["canonical_path"]: dict(r) for r in existing_rows}
 
+        # Parsing a model's metadata takes seconds, so every database write is queued and applied in
+        # one quick batch at the end. Writing as we went held SQLite's write lock for the whole scan
+        # and made other requests (the agent saving a message) fail with "database is locked".
+        writes: list[tuple[str, tuple]] = []
+
+        def queue(sql: str, params: tuple = ()) -> None:
+            writes.append((sql, params))
+
         discovered_paths: set[str] = set()
         added_count = 0
         updated_count = 0
@@ -143,7 +151,7 @@ async def scan_models_directory(models_dir: Path | None = None) -> dict[str, int
                 if cached and cached["file_size_bytes"] == file_size:
                     # Cache hit: unchanged file, update last_scanned_at
                     discovered_paths.add(canonical_str)
-                    await db.execute(
+                    queue(
                         "UPDATE models SET last_scanned_at = ? WHERE id = ?",
                         (now, cached["id"]),
                     )
@@ -178,7 +186,7 @@ async def scan_models_directory(models_dir: Path | None = None) -> dict[str, int
 
                 if cached:
                     # Update existing record
-                    await db.execute(
+                    queue(
                         """
                         UPDATE models SET
                             filename = ?, repo_id = ?, file_size_bytes = ?,
@@ -199,7 +207,7 @@ async def scan_models_directory(models_dir: Path | None = None) -> dict[str, int
                     updated_count += 1
                 else:
                     # Insert new model record
-                    await db.execute(
+                    queue(
                         """
                         INSERT INTO models (
                             id, canonical_path, filename, repo_id, file_size_bytes, sha256,
@@ -222,9 +230,11 @@ async def scan_models_directory(models_dir: Path | None = None) -> dict[str, int
         pruned_count = 0
         for canonical_path, row in existing_by_path.items():
             if canonical_path not in discovered_paths:
-                await db.execute("DELETE FROM models WHERE id = ?", (row["id"],))
+                queue("DELETE FROM models WHERE id = ?", (row["id"],))
                 pruned_count += 1
 
+        for sql, params in writes:
+            await db.execute(sql, params)
         await db.commit()
 
         # Total remaining
