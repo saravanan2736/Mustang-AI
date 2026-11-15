@@ -94,7 +94,7 @@ export const BackendGate: React.FC<{ children: React.ReactNode }> = ({ children 
           <button
             onClick={handleRetry}
             disabled={retrying}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-accent hover:bg-accent-hover disabled:opacity-60 text-fg text-sm font-semibold transition"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-accent hover:bg-accent-hover disabled:opacity-60 text-white text-sm font-semibold transition"
           >
             <RotateCw className={`w-4 h-4 ${retrying ? "animate-spin" : ""}`} />
             {retrying ? "Retrying…" : "Retry"}

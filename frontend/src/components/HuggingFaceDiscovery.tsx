@@ -362,7 +362,7 @@ export const HuggingFaceDiscovery: React.FC<HuggingFaceDiscoveryProps> = ({
                           onClick={() => setSelectedQuantFilter("ALL")}
                           className={`px-2 py-0.5 rounded text-xs font-mono transition ${
                             selectedQuantFilter === "ALL"
-                              ? "bg-accent text-fg"
+                              ? "bg-accent text-white"
                               : "bg-raised text-muted hover:text-fg"
                           }`}
                         >
@@ -374,7 +374,7 @@ export const HuggingFaceDiscovery: React.FC<HuggingFaceDiscoveryProps> = ({
                             onClick={() => setSelectedQuantFilter(q)}
                             className={`px-2 py-0.5 rounded text-xs font-mono transition ${
                               selectedQuantFilter === q
-                                ? "bg-accent text-fg"
+                                ? "bg-accent text-white"
                                 : "bg-raised text-muted hover:text-fg"
                             }`}
                           >

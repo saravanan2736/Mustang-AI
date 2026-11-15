@@ -80,18 +80,26 @@ interface UserMessageProps {
   msg: ChatMessage;
   canEdit: boolean;
   onEdit: (id: string, text: string) => void;
+  /** Called when the edit box opens, so the chat stops following the bottom and the box stays in view. */
+  onEditStart: () => void;
 }
 
-const UserMessage = memo(function UserMessage({ msg, canEdit, onEdit }: UserMessageProps) {
+const UserMessage = memo(function UserMessage({ msg, canEdit, onEdit, onEditStart }: UserMessageProps) {
   const { copied, copy } = useCopy();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(msg.content);
+  const editRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (editing) editRef.current?.scrollIntoView({ block: "center" });
+  }, [editing]);
 
   if (editing) {
     return (
       <div className="flex flex-col items-end">
         <div className="w-full max-w-[85%] space-y-2">
           <textarea
+            ref={editRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={3}
@@ -130,6 +138,7 @@ const UserMessage = memo(function UserMessage({ msg, canEdit, onEdit }: UserMess
           <button
             onClick={() => {
               setText(msg.content);
+              onEditStart();
               setEditing(true);
             }}
             className={actionCls}
@@ -234,6 +243,9 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const carryOn = useCallback(() => handlers.current.onContinue?.(), []);
   const regenerate = useCallback(() => handlers.current.onRegenerate?.(), []);
   const edit = useCallback((id: string, text: string) => handlers.current.onEditMessage?.(id, text), []);
+  const startEdit = useCallback(() => {
+    following.current = false;
+  }, []);
   const approve = useCallback((id: string, ok: boolean, all?: boolean) => handlers.current.onApproveChange?.(id, ok, all), []);
   const undo = useCallback((id: string) => handlers.current.onUndoChange?.(id), []);
 
@@ -298,7 +310,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
           {messages.map((msg, index) => {
             const isLast = index === messages.length - 1;
             return msg.role === "user" ? (
-              <UserMessage key={msg.id} msg={msg} canEdit={!isGenerating} onEdit={edit} />
+              <UserMessage key={msg.id} msg={msg} canEdit={!isGenerating} onEdit={edit} onEditStart={startEdit} />
             ) : (
               <AssistantMessage
                 key={msg.id}

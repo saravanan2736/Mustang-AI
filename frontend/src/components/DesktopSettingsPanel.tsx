@@ -76,7 +76,7 @@ export const DesktopSettingsPanel: React.FC = () => {
               const changed = await run(chooseModelsFolder, (p) => `Models folder changed to ${p}. Restarting the engine…`);
               if (typeof changed === "string") reloadWhenBackendReady();
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-fg text-xs font-medium transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-60 text-white text-xs font-medium transition"
           >
             <FolderSearch className="w-3.5 h-3.5" />
             Change…

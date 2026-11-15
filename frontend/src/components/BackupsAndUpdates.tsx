@@ -150,7 +150,7 @@ export const UpdatesSection: React.FC = () => {
             type="button"
             disabled={state !== "idle"}
             onClick={install}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-fg text-xs font-medium disabled:opacity-60 transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium disabled:opacity-60 transition"
           >
             <Download className="w-3.5 h-3.5" />
             {state === "installing" ? (pct !== null ? `Downloading… ${pct}%` : "Installing…") : `Install ${info.version}`}
