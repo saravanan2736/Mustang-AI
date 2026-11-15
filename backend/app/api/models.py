@@ -169,6 +169,12 @@ async def get_model_context_recommendation(
         all_m = await model_library.get_all_models()
         model = next((m for m in all_m if m["filename"] == model_id), None)
         if not model:
+            # The model selector lists files straight from disk, so a file copied in since the last
+            # scan is selectable before the library knows it: index the folder once and look again.
+            await model_library.scan_models_directory()
+            all_m = await model_library.get_all_models()
+            model = next((m for m in all_m if m["filename"] == model_id), None)
+        if not model:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Model '{model_id}' not found in library.",
