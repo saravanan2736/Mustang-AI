@@ -243,7 +243,7 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div role="dialog" aria-modal="true" aria-label="Model library" className="relative w-full max-w-4xl max-h-[88vh] flex flex-col bg-canvas border border-line/80 rounded-2xl shadow-menu overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="Model library" className="relative w-full max-w-4xl h-[min(88vh,720px)] flex flex-col bg-canvas border border-line/80 rounded-2xl shadow-menu overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-3.5 border-b border-line/50 bg-panel/60 flex-wrap gap-3">
           <div className="flex items-center gap-3">

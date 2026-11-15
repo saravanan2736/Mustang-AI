@@ -168,7 +168,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 
   return (
     <section className="shrink-0">
-      <div className="h-14 px-4 flex items-center gap-1.5 xl:gap-2">
+      <div className="min-h-14 py-2 px-4 flex flex-wrap xl:flex-nowrap items-center gap-1.5 xl:gap-2">
         <select
           value={selectedModel}
           onChange={(e) => setSelectedModel(e.target.value)}

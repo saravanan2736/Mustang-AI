@@ -20,7 +20,7 @@ export default {
         subtle: v("subtle"),
         accent: v("accent"),
         "accent-hover": v("accent-hover"),
-        link: v("link"),
+        link: v("accent"), // accent text on tinted backgrounds; chat links use --link directly
         success: v("success"),
         warning: v("warning"),
         danger: v("danger"),

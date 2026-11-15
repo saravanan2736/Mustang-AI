@@ -46,7 +46,19 @@ export default function App() {
   // Conversations & UI Navigation State
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 860px)").matches
+  );
+
+  // A narrow window starts with the sidebar tucked away (it can still be opened by hand).
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 860px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setIsSidebarCollapsed(true);
+    };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [libraryTab, setLibraryTab] = useState<LibraryTab | null>(null);
   const [externalPrompt, setExternalPrompt] = useState<string | undefined>();

@@ -150,7 +150,7 @@ export const ToolSteps: React.FC<ToolStepsProps> = ({ steps: allSteps, stopReaso
             <summary className="flex items-center gap-2 h-8 px-3 cursor-pointer list-none text-xs text-fg select-none hover:bg-raised/40 transition-colors">
               <ChevronRight className="w-3 h-3 text-subtle transition-transform group-open/step:rotate-90 shrink-0" />
               <StatusIcon status={s.status} />
-              <span className="font-medium">
+              <span className="font-medium whitespace-nowrap">
                 {TOOL_LABELS[s.name] ?? s.name}
                 {(isChange || isCommand) && s.status === "denied" ? " (denied)" : ""}
                 {change?.undone ? " (undone)" : ""}
