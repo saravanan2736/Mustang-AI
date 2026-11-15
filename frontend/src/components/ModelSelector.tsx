@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { ChevronDown, Library, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { EngineStatus, MemoryEstimateResult, ModelContextRecommendation, ModelInfo } from "../types";
 import { fetchContextRecommendation, fetchModelEstimate, fetchModels, loadModel, unloadModel } from "../services/api";
@@ -68,6 +68,8 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   const isDifferentFromActive =
     isModelLoaded && (selectedModel !== activeModelName || contextSize !== engineStatus?.context_size);
   const busy = actionInProgress || isStarting || isUnloading;
+  const isModelLoadedRef = useRef(isModelLoaded);
+  isModelLoadedRef.current = isModelLoaded;
 
   const refreshModelList = async () => {
     setLoadingModels(true);
@@ -105,17 +107,27 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     fetchModelEstimate(selectedModel, gpuLayers, contextSize)
       .then((data) => isCurrent && setEstimate(data))
       .catch(() => isCurrent && setEstimate(null));
+    return () => {
+      isCurrent = false;
+    };
+  }, [selectedModel, gpuLayers, contextSize]);
+
+  // The recommended context is applied once per model, never when the user picks a size:
+  // otherwise it overwrote the user's choice before the first load.
+  useEffect(() => {
+    if (!selectedModel) return;
+    let isCurrent = true;
     fetchContextRecommendation(selectedModel)
       .then((rec) => {
         if (!isCurrent) return;
         setContextRec(rec);
-        if (!isModelLoaded && rec.recommended_context) setContextSize(rec.recommended_context);
+        if (!isModelLoadedRef.current && rec.recommended_context) setContextSize(rec.recommended_context);
       })
       .catch(() => isCurrent && setContextRec(null));
     return () => {
       isCurrent = false;
     };
-  }, [selectedModel, gpuLayers, contextSize, isModelLoaded]);
+  }, [selectedModel]);
 
   const handleLoadOrSwitch = async () => {
     if (!selectedModel) return;
@@ -235,6 +247,18 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         </div>
       </div>
 
+      {!isModelLoaded && !isStarting && estimate?.estimate_available && estimate.ram_note &&
+        (estimate.ram_status === "WILL_PAGE" || estimate.ram_status === "TIGHT") && (
+          <p
+            role="status"
+            className={`mx-4 mb-2 px-3 py-2 rounded-xl border text-xs ${
+              estimate.ram_status === "WILL_PAGE" ? "border-danger/40 text-danger" : "border-warning/40 text-warning"
+            }`}
+          >
+            {estimate.ram_note}
+          </p>
+        )}
+
       {showDetails && (
         <div className="mx-4 mb-2 p-4 rounded-2xl bg-panel/70 border border-line/60 shadow-lg grid grid-cols-1 md:grid-cols-[240px_1fr] gap-x-8 gap-y-3 text-xs">
           <div>
@@ -272,6 +296,12 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
               </p>
             ) : (
               <p>{estimate?.reason || "No memory estimate for this model."}</p>
+            )}
+            {estimate?.estimate_available && (estimate.cpu_weights_mb ?? 0) > 0 && estimate.available_ram_mb !== undefined && (
+              <p>
+                Runs from memory: <span className="text-fg tabular-nums">{gb(estimate.cpu_weights_mb ?? 0)}</span> of the model on the CPU,{" "}
+                <span className="text-fg tabular-nums">{gb(estimate.available_ram_mb)}</span> free
+              </p>
             )}
             {isModelLoaded && (
               <p>

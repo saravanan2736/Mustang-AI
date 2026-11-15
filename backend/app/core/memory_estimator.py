@@ -5,6 +5,7 @@ NOTE: Estimates are non-binding and advisory. Actual llama.cpp allocation is aut
 """
 
 import threading
+import psutil
 from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel
@@ -106,6 +107,44 @@ class MemoryEstimateResult(BaseModel):
     kv_type_v: str = "f16"
     flash_attention: bool = True
     notes: str = ""
+
+    # System RAM check: the part of the model that does not fit on the GPU runs from RAM.
+    expected_gpu_layers: int = 0
+    cpu_weights_mb: float = 0.0
+    kv_cache_cpu_mb: float = 0.0
+    available_ram_mb: float = 0.0
+    ram_headroom_mb: float = 0.0
+    ram_status: Literal["OK", "TIGHT", "WILL_PAGE", "UNAVAILABLE"] = "UNAVAILABLE"
+    ram_note: str = ""
+
+
+# Memory the OS, this app and other programs need besides the model's CPU part.
+RAM_WORKING_RESERVE_MB = 1500.0
+RAM_OK_HEADROOM_MB = 1000.0
+FIT_VRAM_MARGIN_MB = 1024.0
+
+
+def assess_ram_fit(cpu_part_mb: float, available_ram_mb: float) -> tuple[str, float, str]:
+    """
+    Will the CPU-side part of a model fit in free RAM?
+
+    Returns (status, headroom_mb, note). When it does not, Windows pages the model in from disk
+    on every token (measured: 0.17 tok/s for a 27B model with 0.7 GB free, 2 to 3 tok/s when it fits).
+    """
+    headroom = round(available_ram_mb - cpu_part_mb - RAM_WORKING_RESERVE_MB, 1)
+    if headroom >= RAM_OK_HEADROOM_MB:
+        return "OK", headroom, ""
+    if headroom >= 0.0:
+        return "TIGHT", headroom, (
+            "Free memory is just enough for the part of this model that runs on the CPU. "
+            "Close other programs for the best speed."
+        )
+    need_gb = (cpu_part_mb + RAM_WORKING_RESERVE_MB) / 1024
+    return "WILL_PAGE", headroom, (
+        f"The part of this model that does not fit on the GPU needs about {need_gb:.1f} GB of free memory, "
+        f"but only {available_ram_mb / 1024:.1f} GB is free. Windows would read it from disk while generating "
+        "and it would be very slow. Close other programs, use a smaller quantization, or pick a smaller model."
+    )
 
 
 # Integer hyperparameters ("<arch>.<key>") the estimate reads from the GGUF header.
@@ -356,10 +395,29 @@ def estimate_model_memory(
     rec_layers = int(budget_for_layers // max(0.1, layer_cost_with_kv))
     rec_layers = max(0, min(block_count, rec_layers))
 
+    # System RAM: with "all layers" the engine fits as many as the GPU holds (--fit) and runs the
+    # rest on the CPU, so the CPU part is what the estimate says does not fit on the GPU.
+    # --fit keeps about 1 GB of video memory free (measured: 21 layers where the plain estimate says 29).
+    fit_layers = max(0, min(block_count, int(max(0.0, budget_for_layers - FIT_VRAM_MARGIN_MB) // max(0.1, layer_cost_with_kv))))
+    expected_layers = fit_layers if requested_gpu_layers >= block_count else eff_gpu_layers
+    expected_ratio = min(expected_layers, total_layers) / total_layers
+    cpu_weights_mb = round(total_file_size_mb - total_file_size_mb * 0.94 * expected_ratio, 1)
+    kv_total_mb = block_count * kv_per_layer_mb
+    kv_cpu_mb = round(max(0.0, kv_total_mb - expected_layers * kv_per_layer_mb), 1)
+    ram_mb = float(psutil.virtual_memory().available) / (1024 * 1024)
+    ram_status, ram_headroom_mb, ram_note = assess_ram_fit(cpu_weights_mb + kv_cpu_mb, ram_mb)
+
     return MemoryEstimateResult(
         model_name=model_name,
         architecture=arch,
         estimate_available=True,
+        expected_gpu_layers=expected_layers,
+        cpu_weights_mb=cpu_weights_mb,
+        kv_cache_cpu_mb=kv_cpu_mb,
+        available_ram_mb=round(ram_mb, 1),
+        ram_headroom_mb=ram_headroom_mb,
+        ram_status=ram_status,
+        ram_note=ram_note,
         reason="Heuristic estimation calculated from GGUF metadata and live VRAM headroom.",
         total_layers=block_count,
         requested_gpu_layers=eff_gpu_layers,

@@ -62,6 +62,12 @@ export interface MemoryEstimateResult {
   vram_headroom_mb: number;
   fit_status: FitStatus;
   recommended_gpu_layers: number;
+  expected_gpu_layers?: number;
+  cpu_weights_mb?: number;
+  available_ram_mb?: number;
+  ram_headroom_mb?: number;
+  ram_status?: "OK" | "TIGHT" | "WILL_PAGE" | "UNAVAILABLE";
+  ram_note?: string;
 }
 
 export interface EngineStatus {
