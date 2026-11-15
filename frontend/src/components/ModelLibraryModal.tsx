@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { useEscape } from "../hooks/useEscape";
 import {
   X,
   RefreshCw,
@@ -205,6 +206,8 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({
     }
   };
 
+  useEscape(isOpen, onClose);
+
   if (!isOpen) return null;
 
   const filteredModels = models.filter((m) => {
@@ -236,8 +239,11 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
-      <div className="relative w-full max-w-4xl max-h-[88vh] flex flex-col bg-surface/95 border border-line/80 rounded-2xl shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div role="dialog" aria-modal="true" aria-label="Model library" className="relative w-full max-w-4xl max-h-[88vh] flex flex-col bg-canvas border border-line/80 rounded-2xl shadow-menu overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-3.5 border-b border-line/50 bg-panel/60 flex-wrap gap-3">
           <div className="flex items-center gap-3">
@@ -252,7 +258,7 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({
               >
                 <HardDrive className="w-3.5 h-3.5" />
                 <span>Local Models</span>
-                <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-black/30 font-mono">
+                <span className="text-[11px] px-1.5 py-0.2 rounded bg-black/20 font-mono">
                   {models.length}
                 </span>
               </button>
@@ -646,8 +652,8 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({
 
       {/* Delete Confirmation Modal */}
       {modelToDelete && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70">
-          <div className="w-full max-w-md bg-panel/95 border border-danger/40 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/40">
+          <div className="w-full max-w-md bg-panel border border-danger/40 rounded-2xl p-6 shadow-menu space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger">
                 <ShieldAlert className="w-6 h-6" />

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { X, RotateCcw, Plus, Trash2 } from "lucide-react";
 import { isDesktop } from "../services/connection";
+import { useEscape } from "../hooks/useEscape";
+import { getTheme, setTheme, type ThemeChoice } from "../services/theme";
 import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 import { AppSettings, AssistantProfile } from "../types";
 import {
@@ -35,6 +37,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     thinking: "auto",
   });
   const [profiles, setProfiles] = useState<AssistantProfile[]>([]);
+  const [theme, setThemeState] = useState<ThemeChoice>(getTheme());
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
@@ -58,6 +61,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .then(setProfiles)
       .catch((err) => console.error("Error loading profiles:", err));
   };
+
+  useEscape(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -121,8 +126,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
-      <div className="w-full max-w-2xl bg-surface/95 border border-line/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="w-full max-w-2xl bg-canvas border border-line/80 rounded-2xl shadow-menu overflow-hidden flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 h-13 border-b border-line/50 bg-panel/70">
           <h2 className="text-[15px] font-semibold tracking-tight text-fg">Settings</h2>
@@ -270,6 +278,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="text-xs text-muted mt-2">
                   Penalizes repetitive vocabulary patterns. 1.0 is neutral, 1.1 - 1.15 recommended.
                 </p>
+              </div>
+
+              {/* Appearance */}
+              <div className="rounded-xl bg-panel/50 border border-line/50 p-4">
+                <div className="flex justify-between text-xs mb-2">
+                  <span className="text-fg font-medium">Appearance</span>
+                </div>
+                <div className="flex gap-1.5" role="radiogroup" aria-label="Appearance">
+                  {([
+                    ["auto", "System"],
+                    ["light", "Light"],
+                    ["dark", "Dark"],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={theme === value}
+                      onClick={() => {
+                        setTheme(value);
+                        setThemeState(value);
+                      }}
+                      className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                        theme === value ? "bg-accent/15 border-accent/40 text-link" : "border-line text-muted hover:text-fg hover:bg-raised"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Thinking */}

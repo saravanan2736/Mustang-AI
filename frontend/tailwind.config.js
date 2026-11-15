@@ -1,5 +1,5 @@
 /** @type {import('tailwindcss').Config} */
-// Colours come from CSS variables in src/styles/globals.css (Obsidian Glass palette).
+// Colours come from CSS variables in src/styles/globals.css (warm neutral palette, light and dark).
 // Use the semantic names (bg-canvas, bg-panel, border-line, text-fg, text-muted, bg-accent ...)
 // instead of one-off hex values.
 const v = (name) => `rgb(var(--${name}) / <alpha-value>)`;
@@ -26,13 +26,13 @@ export default {
         danger: v("danger"),
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "-apple-system", "sans-serif"],
+        sans: ["system-ui", "-apple-system", "sans-serif"],
         mono: ["ui-monospace", "SFMono-Regular", "Cascadia Mono", "Consolas", "monospace"],
       },
       boxShadow: {
-        menu: "0 4px 24px rgba(0, 0, 0, 0.4), 0 0 1px rgba(255,255,255,0.06)",
-        glow: "0 0 24px rgb(168 85 247 / 0.15)",
-        "glow-sm": "0 0 12px rgb(168 85 247 / 0.1)",
+        menu: "0 4px 16px rgba(0, 0, 0, 0.14)",
+        glow: "none",
+        "glow-sm": "none",
       },
       backdropBlur: {
         glass: "12px",

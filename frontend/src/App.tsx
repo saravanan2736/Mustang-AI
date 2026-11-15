@@ -396,8 +396,8 @@ export default function App() {
         tokensPerSec={tokensPerSec}
       />
 
-      <div className="flex-1 min-w-0 p-2 sm:p-2.5">
-        <div className="main-glow h-full rounded-2xl border border-line/70 flex flex-col overflow-hidden shadow-2xl relative">
+      <div className="flex-1 min-w-0">
+        <div className="h-full bg-canvas flex flex-col overflow-hidden relative">
           <ModelSelector
             engineStatus={engineStatus}
             onStatusChange={setEngineStatus}

@@ -77,7 +77,7 @@ export const PromptInput: React.FC<PromptInputProps> = ({
           disabled={disabled}
           placeholder={placeholder}
           rows={1}
-          className="w-full bg-transparent text-[14px] text-fg placeholder:text-subtle focus:outline-none resize-none py-0.5 leading-relaxed disabled:opacity-50 max-h-[220px]"
+          className="w-full bg-transparent text-[15px] text-fg placeholder:text-subtle focus:outline-none resize-none py-0.5 leading-relaxed disabled:opacity-50 max-h-[220px]"
         />
       </div>
       <div className="flex items-center gap-2 px-3 pb-3 pt-2">
@@ -86,7 +86,7 @@ export const PromptInput: React.FC<PromptInputProps> = ({
           <button
             type="button"
             onClick={onStop}
-            className="h-8 px-3.5 flex items-center gap-1.5 rounded-full bg-raised border border-line text-[13px] font-medium text-fg hover:bg-line transition-colors"
+            className="h-8 px-3.5 flex items-center gap-1.5 rounded-lg bg-raised border border-line text-[13px] font-medium text-fg hover:bg-line transition-colors"
             title="Stop generating"
           >
             <Square className="w-3 h-3 fill-current" />
@@ -96,7 +96,7 @@ export const PromptInput: React.FC<PromptInputProps> = ({
           <button
             type="submit"
             disabled={disabled || !prompt.trim()}
-            className="h-8 w-8 flex items-center justify-center rounded-full bg-accent text-white hover:bg-accent-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+            className="h-8 w-8 flex items-center justify-center rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
             title="Send (Enter)"
             aria-label="Send"
           >

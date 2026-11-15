@@ -5,66 +5,115 @@
 @tailwind utilities;
 
 /*
- * Black and violet, as RGB triplets so Tailwind can apply opacity:
+ * Warm neutral palette, as RGB triplets so Tailwind can apply opacity:
  * bg-panel, border-line, text-muted, bg-accent/10 ... (see tailwind.config.js).
+ * Light by default; dark follows the system, or data-theme="dark" / "light" on <html>.
  */
 :root {
-  --canvas: 9 8 13;           /* #09080D  deep obsidian base */
-  --surface: 13 11 18;        /* #0D0B12  sidebar, secondary bg */
-  --panel: 21 18 27;          /* #15121B  cards, menus, prompt box */
-  --raised: 27 22 34;         /* #1B1622  inputs, hover, chips, user msgs */
-  --line: 50 44 58;           /* #322C3A  borders */
-  --line-soft: 35 30 42;      /* #231E2A  soft dividers */
-  --fg: 245 241 248;          /* #F5F1F8  primary text */
-  --muted: 165 156 170;       /* #A59CAA  secondary text */
-  --subtle: 113 106 121;      /* #716A79  hints, placeholders */
-  --accent: 168 85 247;       /* #A855F7  primary actions, focus */
-  --accent-hover: 139 92 246; /* #8B5CF6  hover / secondary accent */
-  --link: 196 181 253;        /* #C4B5FD  links */
-  --success: 74 222 128;      /* #4ade80 */
-  --warning: 251 191 36;      /* #fbbf24 */
-  --danger: 248 113 113;      /* #f87171 */
+  --canvas: 250 249 245;      /* page */
+  --surface: 240 238 230;     /* sidebar, secondary bg */
+  --panel: 255 255 255;       /* composer, menus, cards */
+  --raised: 245 243 236;      /* inputs, hover, chips, user messages */
+  --line: 222 219 208;        /* borders */
+  --line-soft: 232 229 220;   /* soft dividers */
+  --fg: 32 31 29;             /* primary text */
+  --muted: 98 95 88;          /* secondary text */
+  --subtle: 125 122 113;      /* hints, placeholders */
+  --accent: 184 86 52;        /* primary actions, focus */
+  --accent-hover: 160 70 40;
+  --link: 36 99 170;
+  --success: 40 130 70;
+  --warning: 160 105 10;
+  --danger: 190 60 50;
 
-  /* Obsidian Glass tokens */
-  --glass-bg: 255 255 255;
-  --glass-opacity: 0.035;
-  --glass-border-opacity: 0.08;
-  --glass-blur: 12px;
+  --tok-comment: #6e6a60;
+  --tok-punct: #4a473f;
+  --tok-number: #1f6fb5;
+  --tok-string: #2e7d4f;
+  --tok-keyword: #b3402e;
+  --tok-function: #7a4cb0;
+  --tok-variable: #a85d12;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --canvas: 38 38 36;
+    --surface: 31 30 29;
+    --panel: 48 48 46;
+    --raised: 58 58 55;
+    --line: 72 71 67;
+    --line-soft: 56 55 52;
+    --fg: 236 234 228;
+    --muted: 169 166 158;
+    --subtle: 130 127 119;
+    --accent: 217 119 87;
+    --accent-hover: 232 140 108;
+    --link: 126 171 230;
+    --success: 112 190 130;
+    --warning: 224 175 80;
+    --danger: 226 108 98;
+
+    --tok-comment: #8b8a82;
+    --tok-punct: #c9c6bb;
+    --tok-number: #79b8f0;
+    --tok-string: #9fd0a6;
+    --tok-keyword: #ef8f7e;
+    --tok-function: #c7a6ee;
+    --tok-variable: #e3a463;
+
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --canvas: 38 38 36;
+  --surface: 31 30 29;
+  --panel: 48 48 46;
+  --raised: 58 58 55;
+  --line: 72 71 67;
+  --line-soft: 56 55 52;
+  --fg: 236 234 228;
+  --muted: 169 166 158;
+  --subtle: 130 127 119;
+  --accent: 217 119 87;
+  --accent-hover: 232 140 108;
+  --link: 126 171 230;
+  --success: 112 190 130;
+  --warning: 224 175 80;
+  --danger: 226 108 98;
+
+  --tok-comment: #8b8a82;
+  --tok-punct: #c9c6bb;
+  --tok-number: #79b8f0;
+  --tok-string: #9fd0a6;
+  --tok-keyword: #ef8f7e;
+  --tok-function: #c7a6ee;
+  --tok-variable: #e3a463;
 
   color-scheme: dark;
 }
 
-/* Main panel: a soft violet glow from the top, fading into the surface colour. */
+/* Older class names, kept flat so existing markup stays consistent: no glow, glass or gradients. */
 .main-glow {
-  background:
-    radial-gradient(ellipse 75% 50% at 50% -5%, rgb(168 85 247 / 0.18), transparent 70%),
-    rgb(var(--surface));
+  background: rgb(var(--canvas));
 }
 
-/* Glass surfaces — the signature Obsidian Glass look. */
-.glass {
-  background: rgb(var(--glass-bg) / var(--glass-opacity));
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  border: 1px solid rgb(var(--glass-bg) / var(--glass-border-opacity));
-}
-
+.glass,
 .glass-strong {
-  background: rgb(var(--glass-bg) / 0.06);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgb(var(--glass-bg) / 0.1);
+  background: rgb(var(--panel));
+  border: 1px solid rgb(var(--line));
 }
 
-/* The glossy sphere on the start screen. */
 .orb {
-  background: radial-gradient(circle at 34% 28%, #faf5ff 0%, #d8b4fe 14%, #a855f7 40%, #581c87 70%, #1e0b3a 100%);
-  box-shadow: 0 0 56px rgb(168 85 247 / 0.5), inset -6px -8px 16px rgb(0 0 0 / 0.45);
+  background: rgb(var(--accent));
+  box-shadow: none;
 }
 
-/* Primary round button (send). */
+/* Primary button fill. */
 .btn-violet {
-  background: linear-gradient(180deg, #a855f7 0%, #7c3aed 100%);
+  background: rgb(var(--accent));
 }
 
 @layer base {
@@ -147,11 +196,11 @@ pre[class*="language-"] {
 .token.prolog,
 .token.doctype,
 .token.cdata {
-  color: #8b949e;
+  color: var(--tok-comment);
 }
 
 .token.punctuation {
-  color: #c9d1d9;
+  color: var(--tok-punct);
 }
 
 .token.property,
@@ -160,7 +209,7 @@ pre[class*="language-"] {
 .token.number,
 .token.constant,
 .token.symbol {
-  color: #79c0ff;
+  color: var(--tok-number);
 }
 
 .token.selector,
@@ -168,7 +217,7 @@ pre[class*="language-"] {
 .token.string,
 .token.char,
 .token.builtin {
-  color: #a5d6ff;
+  color: var(--tok-string);
 }
 
 .token.operator,
@@ -176,29 +225,29 @@ pre[class*="language-"] {
 .token.url,
 .language-css .token.string,
 .style .token.string {
-  color: #ff7b72;
+  color: var(--tok-keyword);
 }
 
 .token.atrule,
 .token.attr-value,
 .token.keyword {
-  color: #ff7b72;
+  color: var(--tok-keyword);
 }
 
 .token.function,
 .token.class-name {
-  color: #d2a8ff;
+  color: var(--tok-function);
 }
 
 .token.regex,
 .token.important,
 .token.variable {
-  color: #ffa657;
+  color: var(--tok-variable);
 }
 
 /* Markdown in assistant replies */
 .markdown-content {
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
 .markdown-content p {

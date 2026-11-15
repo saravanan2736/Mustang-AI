@@ -288,8 +288,8 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
         );
       case "VERIFYING":
         return (
-          <span className="flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
-            <RefreshCw className="w-3 h-3 animate-spin text-purple-400" /> Verifying SHA-256
+          <span className="flex items-center gap-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/30">
+            <RefreshCw className="w-3 h-3 animate-spin text-accent" /> Verifying SHA-256
           </span>
         );
       case "COMPLETED":
@@ -472,14 +472,14 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
                     task.status === "VERIFYING" ||
                     task.status === "QUEUED") && (
                       <div className="space-y-1.5">
-                        <div className="w-full bg-canvas/90 border border-line/60 rounded-full h-2 overflow-hidden">
+                        <div className="w-full bg-raised rounded h-1.5 overflow-hidden">
                           <div
-                            className={`h-full transition-all duration-300 rounded-full ${
+                            className={`h-full transition-all duration-300 rounded ${
                               task.status === "VERIFYING"
-                                ? "bg-gradient-to-r from-accent to-purple-400"
+                                ? "bg-accent"
                                 : task.status === "PAUSED"
                                   ? "bg-warning"
-                                  : "bg-gradient-to-r from-accent to-purple-600"
+                                  : "bg-accent"
                             }`}
                             style={{ width: `${pct}%` }}
                           />
@@ -541,8 +541,8 @@ export const DownloadQueue: React.FC<DownloadQueueProps> = ({
 
       {/* Cancel Confirmation Modal */}
       {taskToCancel && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70">
-          <div className="w-full max-w-md bg-panel/95 border border-danger/40 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/40">
+          <div className="w-full max-w-md bg-panel border border-danger/40 rounded-2xl p-6 shadow-menu space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger">
                 <ShieldAlert className="w-6 h-6" />

@@ -96,7 +96,7 @@ const UserMessage = memo(function UserMessage({ msg, canEdit, onEdit }: UserMess
             onChange={(e) => setText(e.target.value)}
             rows={3}
             autoFocus
-            className="w-full bg-panel border border-accent rounded-xl p-3 text-[14px] text-fg focus:outline-none"
+            className="w-full bg-panel border border-accent rounded-xl p-3 text-[15px] text-fg focus:outline-none"
           />
           <div className="flex justify-end gap-2">
             <button onClick={() => setEditing(false)} className="h-7 px-3 rounded-md text-xs text-muted hover:text-fg hover:bg-raised">
@@ -119,7 +119,7 @@ const UserMessage = memo(function UserMessage({ msg, canEdit, onEdit }: UserMess
 
   return (
     <div className="group flex flex-col items-end">
-      <div className="max-w-[85%] rounded-2xl bg-raised px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap break-words text-fg">
+      <div className="max-w-[85%] rounded-xl bg-raised px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap break-words text-fg">
         {msg.content}
       </div>
       <div className="h-7 mt-0.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -188,7 +188,7 @@ const AssistantMessage = memo(function AssistantMessage({
             : "No answer came back. The model may have used its whole token limit while thinking. Try again, or raise Max tokens in Settings."}
         </p>
       )}
-      <div className="markdown-content text-[14px] text-fg break-words">
+      <div className="markdown-content text-[15px] text-fg break-words">
         <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={markdownComponents}>
           {text}
         </ReactMarkdown>
@@ -294,7 +294,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
       <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain" style={{ overflowAnchor: "none" }}>
-        <div ref={contentRef} className="max-w-3xl mx-auto px-6 py-6 space-y-6">
+        <div ref={contentRef} className="max-w-3xl mx-auto px-6 py-8 space-y-8">
           {messages.map((msg, index) => {
             const isLast = index === messages.length - 1;
             return msg.role === "user" ? (
@@ -321,7 +321,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
             following.current = true;
             scrollToBottom(true);
           }}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 h-8 px-3 flex items-center gap-1.5 rounded-full bg-panel border border-line text-xs text-fg hover:bg-raised transition-colors"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 h-8 px-3 flex items-center gap-1.5 rounded-lg bg-panel border border-line shadow-menu text-xs text-fg hover:bg-raised transition-colors"
         >
           <ArrowDown className="w-3.5 h-3.5" />
           Latest

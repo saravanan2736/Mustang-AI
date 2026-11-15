@@ -137,7 +137,7 @@ export const BackendGate: React.FC<{ children: React.ReactNode }> = ({ children 
         </div>
       )}
       {reconnecting && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center">
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center">
           <div className="flex items-center gap-3 bg-panel border border-line rounded-md px-5 py-3 text-sm text-fg">
             <Loader2 className="w-4 h-4 text-link animate-spin" />
             {status.state === "restarting"

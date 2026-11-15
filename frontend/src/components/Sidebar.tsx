@@ -33,7 +33,7 @@ const iconButton =
 const gb = (mb: number) => (mb / 1024).toFixed(1);
 
 const Logo = () => (
-  <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-accent to-purple-700 text-white flex items-center justify-center shrink-0" aria-hidden>
+  <span className="w-7 h-7 rounded-lg bg-accent text-white flex items-center justify-center shrink-0" aria-hidden>
     <Zap className="w-4 h-4 fill-current" />
   </span>
 );
@@ -86,7 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   if (isCollapsed) {
     return (
-      <aside className="w-14 shrink-0 bg-surface border-r border-line/50 flex flex-col items-center gap-2 py-3 select-none transition-all duration-200">
+      <aside className="w-14 shrink-0 bg-surface border-r border-line flex flex-col items-center gap-2 py-3 select-none">
         <Logo />
         <button onClick={onToggleCollapse} className={iconButton} title="Show sidebar" aria-label="Show sidebar">
           <PanelLeftOpen className="w-4 h-4" />
@@ -103,8 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const loaded = engineStatus?.state === "READY" || engineStatus?.state === "GENERATING";
 
   return (
-    <aside className="w-64 shrink-0 bg-surface border-r border-line/50 flex flex-col select-none transition-all duration-200">
-      <div className="h-14 shrink-0 px-3.5 flex items-center gap-2.5 border-b border-line/30">
+    <aside className="w-64 shrink-0 bg-surface border-r border-line flex flex-col select-none">
+      <div className="h-14 shrink-0 px-3.5 flex items-center gap-2.5">
         <Logo />
         <span className="text-[15px] font-semibold tracking-tight text-fg flex-1">Mustang AI</span>
         <button onClick={onToggleCollapse} className={iconButton} title="Hide sidebar" aria-label="Hide sidebar">
@@ -115,15 +115,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="px-3 pt-3">
         <button
           onClick={onNewConversation}
-          className="w-full h-9 flex items-center gap-2 px-3 rounded-lg bg-panel/80 border border-line/60 text-[13px] font-medium text-fg hover:bg-raised/80 hover:border-accent/40 shadow-sm transition-all duration-150"
+          className="w-full h-9 flex items-center gap-2 px-3 rounded-lg border border-line text-[13px] font-medium text-fg hover:bg-raised transition-colors"
         >
-          <SquarePen className="w-4 h-4 text-accent" />
-          <span>New Chat</span>
+          <SquarePen className="w-4 h-4 text-muted" />
+          <span>New chat</span>
         </button>
       </div>
 
       <div className="mt-4 px-3.5 flex items-center justify-between">
-        <span className="text-[12px] font-medium uppercase tracking-wider text-subtle">Chats</span>
+        <span className="text-xs font-medium text-subtle">Chats</span>
         <button
           onClick={() => {
             setSearchOpen(!searchOpen);
@@ -144,7 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search chats..."
-            className="w-full h-8 bg-panel/90 border border-line/80 rounded-lg px-2.5 text-[13px] text-fg placeholder:text-subtle/80 focus:outline-none focus:border-accent/70 focus:ring-1 focus:ring-accent/30 transition-all"
+            className="w-full h-8 bg-panel border border-line rounded-lg px-2.5 text-[13px] text-fg placeholder:text-subtle focus:outline-none focus:border-accent transition-colors"
           />
         </div>
       )}
@@ -153,7 +153,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {Object.entries(groupedConversations).map(([groupName, items]) =>
           items.length === 0 ? null : (
             <div key={groupName} className="space-y-0.5">
-              <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wider text-subtle/80">{groupName}</div>
+              <div className="px-2 py-1 text-xs font-medium text-subtle">{groupName}</div>
               {items.map((conv) => {
                 const isActive = activeConversationId === conv.id;
 
@@ -162,7 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <form
                       key={conv.id}
                       onSubmit={(e) => saveRename(conv.id, e)}
-                      className="flex items-center gap-1 h-8 px-2 rounded-lg border border-accent/80 bg-panel/90"
+                      className="flex items-center gap-1 h-8 px-2 rounded-lg border border-accent bg-panel"
                     >
                       <input
                         type="text"
@@ -183,12 +183,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div
                     key={conv.id}
                     onClick={() => onSelectConversation(conv.id)}
-                    className={`group relative flex items-center gap-2.5 h-8 px-2.5 rounded-lg cursor-pointer text-[13px] transition-all duration-150 ${isActive
-                        ? "bg-raised/90 text-fg font-medium border border-line/50 shadow-sm before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-1 before:rounded-r before:bg-accent"
-                        : "text-muted hover:bg-raised/50 hover:text-fg border border-transparent"
+                    className={`group relative flex items-center gap-2.5 h-8 px-2.5 rounded-lg cursor-pointer text-[13px] transition-colors ${isActive
+                        ? "bg-raised text-fg"
+                        : "text-muted hover:bg-raised/60 hover:text-fg"
                       }`}
                   >
-                    <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-accent" : "text-subtle"}`} />
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0 text-subtle" />
                     <span className="truncate flex-1">{conv.title}</span>
                     <div className="hidden group-hover:flex items-center gap-0.5">
                       <button
@@ -227,23 +227,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </nav>
 
-      <div className="p-3 border-t border-line/30">
-        <div className="rounded-xl bg-panel/70 border border-line/60 p-3 shadow-sm">
+      <div className="p-3 border-t border-line">
+        <div className="rounded-lg border border-line p-3">
           <div className="flex items-center gap-2 mb-2">
-            <span className="w-7 h-7 flex items-center justify-center rounded-lg bg-raised/80 border border-line/60 text-accent">
+            <span className="w-7 h-7 flex items-center justify-center rounded-lg bg-raised text-muted">
               <Cpu className="w-4 h-4" />
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-fg flex items-center justify-between">
                 <span>This PC</span>
-                <span className={`w-1.5 h-1.5 rounded-full ${loaded ? "bg-success shadow-[0_0_6px_#34d399]" : "bg-subtle"}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${loaded ? "bg-success" : "bg-subtle"}`} />
               </div>
               <div className="text-[11px] text-subtle truncate" title={engineStatus?.model_name ?? undefined}>
                 {loaded ? engineStatus?.model_name?.replace(/\.gguf$/i, "") : "No model loaded"}
               </div>
             </div>
           </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px] tabular-nums pt-1 border-t border-line/40">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px] tabular-nums pt-2 border-t border-line-soft">
             <dt className="text-subtle font-medium">GPU VRAM</dt>
             <dd className="text-muted text-right truncate" title={gpu?.name}>
               {gpu?.available ? `${gb(gpu.vram_used_mb)} / ${gb(gpu.vram_total_mb)} GB` : "none"}
@@ -251,7 +251,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <dt className="text-subtle font-medium">System RAM</dt>
             <dd className="text-muted text-right">{mem ? `${gb(mem.ram_used_mb)} / ${gb(mem.ram_total_mb)} GB` : "—"}</dd>
             <dt className="text-subtle font-medium">Throughput</dt>
-            <dd className="text-accent font-medium text-right">{tokensPerSec > 0 ? `${tokensPerSec} tok/s` : "—"}</dd>
+            <dd className="text-fg text-right">{tokensPerSec > 0 ? `${tokensPerSec} tok/s` : "—"}</dd>
           </dl>
         </div>
       </div>

@@ -17,9 +17,11 @@ const QUICK_ACTIONS = [
 ];
 
 const chipCls =
-  "h-8 px-3 flex items-center gap-2 rounded-lg bg-panel border border-line text-[13px] text-muted hover:text-fg hover:bg-raised transition-colors";
+  "h-8 px-3 flex items-center gap-2 rounded-lg border border-line text-[13px] text-muted hover:text-fg hover:bg-raised transition-colors";
 
-/** Empty chat: greeting, quick actions and what the app can do. The prompt box sits below, always. */
+const linkCls = "flex items-center gap-1.5 text-[13px] text-muted hover:text-fg transition-colors disabled:cursor-default disabled:hover:text-muted";
+
+/** Empty chat: a greeting, a few starting points, and quiet links to the model library and agent mode. */
 export const StartScreen: React.FC<StartScreenProps> = ({
   modelName,
   agentEnabled,
@@ -27,48 +29,21 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onEnableAgent,
   onOpenLibrary,
 }) => {
-  const cards = [
-    {
-      icon: Wrench,
-      title: "Agent mode",
-      text: "Let the model read a folder you choose and propose file changes you approve.",
-      action: agentEnabled ? "Active" : "Turn on",
-      onClick: onEnableAgent,
-      disabled: agentEnabled,
-    },
-    {
-      icon: Library,
-      title: "Model library",
-      text: "Your local models, their size and how much GPU memory they need.",
-      action: "Open",
-      onClick: () => onOpenLibrary("LOCAL"),
-    },
-    {
-      icon: Download,
-      title: "Get models",
-      text: "Search Hugging Face for GGUF models and download them here.",
-      action: "Browse",
-      onClick: () => onOpenLibrary("HF"),
-    },
-  ];
-
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="min-h-full max-w-3xl mx-auto px-6 py-10 flex flex-col justify-center">
-        <div className="flex flex-col items-center text-center mb-6">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-fg">What are we working on today?</h1>
-          <p className="mt-2.5 text-[13px] text-muted max-w-md leading-relaxed">
-            {modelName ? (
-              <span>
-                Running locally on <strong className="text-fg font-medium">{modelName.replace(/\.gguf$/i, "")}</strong>.
-              </span>
-            ) : (
-              "Load a model above to start. Everything stays on this PC."
-            )}
-          </p>
-        </div>
+      <div className="min-h-full max-w-2xl mx-auto px-6 py-10 flex flex-col justify-center">
+        <h1 className="text-3xl font-medium tracking-tight text-fg text-center">What are we working on today?</h1>
+        <p className="mt-3 text-sm text-muted text-center leading-relaxed">
+          {modelName ? (
+            <>
+              Running locally on <span className="text-fg">{modelName.replace(/\.gguf$/i, "")}</span>. Nothing leaves this PC.
+            </>
+          ) : (
+            "Pick a model in the bar above and press Load. Everything stays on this PC."
+          )}
+        </p>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-8">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
           {QUICK_ACTIONS.map(({ label, icon: Icon, prompt }) => (
             <button key={label} type="button" onClick={() => onQuickPrompt(prompt)} className={chipCls}>
               <Icon className="w-3.5 h-3.5 text-subtle" />
@@ -77,30 +52,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {cards.map(({ icon: Icon, title, text, action, onClick, disabled }) => (
-            <div key={title} className="rounded-xl bg-panel border border-line p-4 flex flex-col justify-between">
-              <div>
-                <div className="flex items-start justify-between mb-3">
-                  <span className="w-8 h-8 flex items-center justify-center rounded-lg bg-raised text-muted">
-                    <Icon className="w-4 h-4" />
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onClick}
-                    disabled={disabled}
-                    className={`h-6 px-3 rounded-md text-xs font-medium transition-colors ${
-                      disabled ? "text-link cursor-default" : "bg-raised border border-line text-fg hover:bg-line"
-                    }`}
-                  >
-                    {action}
-                  </button>
-                </div>
-                <h3 className="text-[13px] font-semibold text-fg">{title}</h3>
-                <p className="mt-1 text-xs text-muted leading-relaxed">{text}</p>
-              </div>
-            </div>
-          ))}
+        <div className="mt-10 pt-5 border-t border-line-soft flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+          <button type="button" onClick={onEnableAgent} disabled={agentEnabled} className={linkCls}>
+            <Wrench className="w-3.5 h-3.5" />
+            {agentEnabled ? "Agent mode is on" : "Turn on agent mode"}
+          </button>
+          <button type="button" onClick={() => onOpenLibrary("LOCAL")} className={linkCls}>
+            <Library className="w-3.5 h-3.5" />
+            Model library
+          </button>
+          <button type="button" onClick={() => onOpenLibrary("HF")} className={linkCls}>
+            <Download className="w-3.5 h-3.5" />
+            Get models
+          </button>
         </div>
       </div>
     </div>

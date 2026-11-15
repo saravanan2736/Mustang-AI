@@ -453,7 +453,7 @@ export const HuggingFaceDiscovery: React.FC<HuggingFaceDiscoveryProps> = ({
 
                 {/* Sticky Selection & Prepare Download Bar */}
                 {selectedFile && (
-                  <div className="sticky bottom-0 bg-panel/95 border border-accent/60 rounded-2xl p-4 shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div className="sticky bottom-0 bg-panel border border-accent/60 rounded-2xl p-4 shadow-menu flex flex-col sm:flex-row items-center justify-between gap-3">
                     <div className="space-y-0.5 w-full sm:w-auto">
                       <div className="text-xs text-muted">Selected Quantization File:</div>
                       <div className="text-xs font-medium text-fg flex items-center gap-2">
@@ -555,8 +555,8 @@ export const HuggingFaceDiscovery: React.FC<HuggingFaceDiscoveryProps> = ({
 
       {/* Prepare Download Preview Modal (Stage 3 Verification Modal) */}
       {showPreparedModal && preparedDownload && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70">
-          <div className="w-full max-w-lg bg-panel/95 border border-accent/60 rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/40">
+          <div className="w-full max-w-lg bg-panel border border-accent/60 rounded-2xl p-6 shadow-menu space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-xl bg-accent/15 border border-accent/30 text-accent">
                 <FileCheck className="w-6 h-6" />
