@@ -196,3 +196,40 @@ async def test_fetch_page_refuses_binary_and_errors(monkeypatch):
     monkeypatch.setattr(web, "_make_client", _client(lambda r: httpx.Response(404, text="no")))
     with pytest.raises(ToolError, match="404"):
         await web._fetch_page({"url": "https://example.com/x"}, ToolContext(web=True))
+
+
+GH_INFO = {"full_name": "ggml-org/llama.cpp", "description": "LLM inference in C/C++", "stargazers_count": 100, "pushed_at": "2026-11-15T10:00:00Z"}
+GH_RELS = [{"tag_name": "b12433", "name": "b12433", "published_at": "2026-11-15T09:00:00Z", "prerelease": True, "body": "fix   things\n\nmore"},
+           {"tag_name": "b12432", "name": "b12432", "published_at": "2026-11-14T09:00:00Z", "prerelease": False, "body": ""}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["https://github.com/ggml-org/llama.cpp", "https://github.com/ggml-org/llama.cpp/releases",
+                                 "https://github.com/ggml-org/llama.cpp/releases/latest"])
+async def test_github_repo_urls_return_the_newest_releases_from_the_api(monkeypatch, url):
+    hosts = []
+    def handler(request):
+        hosts.append(request.url.host)
+        assert request.headers["accept"] == "application/vnd.github+json"
+        return httpx.Response(200, json=GH_RELS if request.url.path.endswith("/releases") else GH_INFO)
+    monkeypatch.setattr(web, "_make_client", _client(handler))
+    out = await web._fetch_page({"url": url}, ToolContext(web=True))
+    assert hosts == ["api.github.com", "api.github.com"]
+    assert out.startswith(web.DATA_NOTE) and "Newest release: b12433" in out and "[pre-release]" in out
+    assert "notes: fix things more" in out and "LLM inference in C/C++" in out
+
+
+@pytest.mark.asyncio
+async def test_github_api_failure_falls_back_to_the_page_and_other_github_urls_are_untouched(monkeypatch):
+    seen = []
+    def handler(request):
+        seen.append(request.url.host + request.url.path)
+        if request.url.host == "api.github.com":
+            return httpx.Response(403, json={"message": "rate limit"})
+        return httpx.Response(200, text=PAGE_HTML, headers={"content-type": "text/html"})
+    monkeypatch.setattr(web, "_make_client", _client(handler))
+    out = await web._fetch_page({"url": "https://github.com/a/b"}, ToolContext(web=True))
+    assert "Body text here." in out and seen[-1] == "github.com/a/b"
+    seen.clear()
+    await web._fetch_page({"url": "https://github.com/a/b/issues"}, ToolContext(web=True))
+    assert seen == ["github.com/a/b/issues"], "only repository and release pages use the API"

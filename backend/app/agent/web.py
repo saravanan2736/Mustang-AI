@@ -312,10 +312,49 @@ async def _read_text(client: httpx.AsyncClient, url: str) -> tuple[str, str]:
     return "", body.strip()
 
 
+_GITHUB_REPO = re.compile(r"^https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?(?:releases(?:/latest)?/?)?$", re.I)
+
+
+async def _github_releases(client: httpx.AsyncClient, owner: str, repo: str) -> str | None:
+    """The newest releases of a GitHub repository from GitHub's public API, or None if it can't be had. A repository's
+    page makes a model dig for the version; this gives the tag, date and notes of the newest few directly."""
+    api = f"https://api.github.com/repos/{owner}/{repo}"
+    try:
+        info = await _get(client, api, headers={"Accept": "application/vnd.github+json"})
+        rels = await _get(client, api + "/releases?per_page=4", headers={"Accept": "application/vnd.github+json"})
+        if info.status_code != 200 or rels.status_code != 200:
+            return None
+        info_j, rels_j = info.json(), rels.json()
+    except (ToolError, ValueError):
+        return None
+    if not isinstance(rels_j, list):
+        return None
+    lines = [DATA_NOTE, f"GitHub repository {info_j.get('full_name', owner + '/' + repo)} (data from the GitHub API)"]
+    if info_j.get("description"):
+        lines.append(f"About: {info_j['description']}")
+    lines.append(f"Stars: {info_j.get('stargazers_count', '?')}; last push: {info_j.get('pushed_at', '?')}")
+    if not rels_j:
+        lines.append("It has no published releases (it may use tags only).")
+    for i, r in enumerate(rels_j, 1):
+        flag = " [pre-release]" if r.get("prerelease") else ""
+        body = " ".join(str(r.get("body") or "").split())[:300]
+        lines.append(f"{i}. tag {r.get('tag_name')} - {r.get('name') or ''} - published {r.get('published_at')}{flag}"
+                     + (f"\n   notes: {body}" if body else ""))
+    if rels_j:
+        lines.append(f"Newest release: {rels_j[0].get('tag_name')} (published {rels_j[0].get('published_at')}).")
+    lines.append(f"Source: https://github.com/{owner}/{repo}/releases")
+    return "\n".join(lines)
+
+
 async def _fetch_page(args: dict, ctx: ToolContext) -> str:
     url = str(args["url"])
     start = int(args.get("start") or 0)
     async with _make_client() as client:
+        gh = _GITHUB_REPO.match(url.strip())
+        if gh and start == 0:
+            summary = await _github_releases(client, gh.group(1), gh.group(2))
+            if summary:
+                return summary
         title, text = await _read_text(client, url)
     if not text:
         return f"{DATA_NOTE}\nThe page has no readable text (it may need JavaScript)."
