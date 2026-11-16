@@ -67,10 +67,11 @@ export default function App() {
   const [agentEnabled, setAgentEnabled] = useState(false);
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [terminalEnabled, setTerminalEnabled] = useState(false);
+  const [webEnabled, setWebEnabled] = useState(false);
   const [savedTasks, setSavedTasks] = useState<TaskItem[]>([]); // the agent's task list as stored with the chat
   // Chats where the user chose "Approve all" (kept for this session only, never saved).
   const [autoApproveChats, setAutoApproveChats] = useState<Record<string, boolean>>({});
-  const agentOptions = agentEnabled ? { workspace, terminal: terminalEnabled && Boolean(workspace), autoApprove: Boolean(activeConversationId && autoApproveChats[activeConversationId]) } : null;
+  const agentOptions = agentEnabled ? { workspace, terminal: terminalEnabled && Boolean(workspace), web: webEnabled, autoApprove: Boolean(activeConversationId && autoApproveChats[activeConversationId]) } : null;
   // File changes agent mode made in this chat, by tool call id (for Undo)
   const [agentChanges, setAgentChanges] = useState<Record<string, AgentChange>>({});
 
@@ -181,6 +182,7 @@ export default function App() {
       setAgentEnabled(Boolean(detail.agent_enabled));
       setWorkspace(detail.workspace ?? null);
       setTerminalEnabled(Boolean(detail.terminal_enabled));
+      setWebEnabled(Boolean(detail.web_enabled));
       setSavedTasks(detail.tasks ?? []);
       // If conversation has a custom profile or system prompt, match profile
       if (detail.profile_id) {
@@ -208,6 +210,7 @@ export default function App() {
       setAgentEnabled(false);
       setWorkspace(null);
       setTerminalEnabled(false);
+      setWebEnabled(false);
       setSavedTasks([]);
     } catch (err) {
       console.error("Failed to create new conversation:", err);
@@ -215,7 +218,7 @@ export default function App() {
   };
 
   /** Save agent mode / workspace on the open chat (or keep them for the chat the next send creates). */
-  const saveAgentSettings = async (change: { agent_enabled?: boolean; workspace?: string; terminal_enabled?: boolean }) => {
+  const saveAgentSettings = async (change: { agent_enabled?: boolean; workspace?: string; terminal_enabled?: boolean; web_enabled?: boolean }) => {
     if (!activeConversationId) return true;
     try {
       await updateConversation(activeConversationId, change);
@@ -264,6 +267,10 @@ export default function App() {
 
   const handleToggleTerminal = async (enabled: boolean) => {
     if (await saveAgentSettings({ terminal_enabled: enabled })) setTerminalEnabled(enabled);
+  };
+
+  const handleToggleWeb = async (enabled: boolean) => {
+    if (await saveAgentSettings({ web_enabled: enabled })) setWebEnabled(enabled);
   };
 
   const handleChooseWorkspace = async () => {
@@ -325,6 +332,7 @@ export default function App() {
         agent_enabled: agentEnabled,
         workspace,
         terminal_enabled: terminalEnabled && Boolean(workspace),
+        web_enabled: webEnabled,
       });
       setConversations((prev) => [created, ...prev]);
       setActiveConversationId(created.id);
@@ -380,6 +388,8 @@ export default function App() {
           disabled={isGenerating}
           terminal={terminalEnabled}
           onToggleTerminal={handleToggleTerminal}
+          web={webEnabled}
+          onToggleWeb={handleToggleWeb}
           contextSize={isReady ? engineStatus?.context_size : undefined}
           onUseBiggerContext={handleReloadBigger}
           autoApprove={Boolean(activeConversationId && autoApproveChats[activeConversationId])}

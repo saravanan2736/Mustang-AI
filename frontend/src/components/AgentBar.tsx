@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertTriangle, Folder, SquareTerminal, Wrench, X } from "lucide-react";
+import { AlertTriangle, Folder, Globe, SquareTerminal, Wrench, X } from "lucide-react";
 import { AGENT_CONTEXT, AGENT_MIN_CONTEXT, SMALL_AGENT_MODEL_B, modelSizeB } from "../services/agent";
 
 interface AgentBarProps {
@@ -13,6 +13,9 @@ interface AgentBarProps {
   /** Terminal access is on for this chat. */
   terminal?: boolean;
   onToggleTerminal?: (enabled: boolean) => void;
+  /** Web search is on for this chat (what the model searches for leaves this computer). */
+  web?: boolean;
+  onToggleWeb?: (enabled: boolean) => void;
   /** Context window of the loaded model; agent work needs at least AGENT_MIN_CONTEXT. */
   contextSize?: number;
   onUseBiggerContext?: () => void;
@@ -34,6 +37,8 @@ export const AgentBar: React.FC<AgentBarProps> = ({
   onTurnOffAutoApprove,
   terminal,
   onToggleTerminal,
+  web,
+  onToggleWeb,
   contextSize,
   onUseBiggerContext,
   onToggle,
@@ -43,6 +48,7 @@ export const AgentBar: React.FC<AgentBarProps> = ({
   const size = modelSizeB(modelName);
   const smallModel = enabled && size !== null && size < SMALL_AGENT_MODEL_B;
   const [asking, setAsking] = useState(false); // the "allow terminal access?" question is open
+  const [askingWeb, setAskingWeb] = useState(false); // the "allow web access?" question is open
   const folderName = workspace ? workspace.split(/[\\/]/).filter(Boolean).pop() : null;
 
   return (
@@ -150,6 +156,59 @@ export const AgentBar: React.FC<AgentBarProps> = ({
             type="button"
             onClick={() => setAsking(false)}
             className="h-6 px-2.5 rounded-md border border-line text-xs text-fg hover:bg-raised transition-colors"
+          >
+            Cancel
+          </button>
+        </span>
+      )}
+
+      {enabled && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(web)}
+          disabled={disabled}
+          onClick={() => (web ? onToggleWeb?.(false) : setAskingWeb(true))}
+          title={
+            web
+              ? "Web is on: the model may search the web and read pages for current information. What it searches for leaves this computer. Click to turn off."
+              : "Let the model search the web and read pages for current information. Off by default."
+          }
+          className={`${toolCls} ${
+            web
+              ? "bg-accent/15 border border-accent/40 text-link font-semibold"
+              : "text-muted hover:text-fg hover:bg-raised/70 border border-transparent"
+          }`}
+        >
+          <Globe className={`w-3.5 h-3.5 ${web ? "text-accent" : "text-subtle"}`} />
+          Web{web ? " on" : ""}
+        </button>
+      )}
+
+      {enabled && askingWeb && !web && (
+        <span
+          role="alertdialog"
+          aria-label="Allow web access"
+          className="flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-xl bg-raised border border-line text-[12px] text-fg"
+        >
+          <span className="max-w-[360px]">
+            Let the model search the web and read pages? The words it searches for and the pages it opens go to the internet.
+            Your chat and files are not uploaded.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setAskingWeb(false);
+              onToggleWeb?.(true);
+            }}
+            className="h-6 px-2.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors"
+          >
+            Allow
+          </button>
+          <button
+            type="button"
+            onClick={() => setAskingWeb(false)}
+            className="h-6 px-2.5 rounded-md border border-line text-xs text-fg hover:bg-panel transition-colors"
           >
             Cancel
           </button>

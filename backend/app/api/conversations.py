@@ -28,6 +28,7 @@ class CreateConversationRequest(BaseModel):
     agent_enabled: bool = False
     workspace: str | None = Field(default=None, max_length=1024)
     terminal_enabled: bool = False
+    web_enabled: bool = False
 
 
 class UpdateConversationRequest(BaseModel):
@@ -37,6 +38,7 @@ class UpdateConversationRequest(BaseModel):
     model: str | None = None
     agent_enabled: bool | None = None
     terminal_enabled: bool | None = None
+    web_enabled: bool | None = None
     workspace: str | None = Field(default=None, max_length=1024)  # "" clears it
 
 
@@ -116,6 +118,7 @@ class ConversationDetail(BaseModel):
     agent_enabled: bool = False
     workspace: str | None = None
     terminal_enabled: bool = False
+    web_enabled: bool = False
     tasks: list[dict] = Field(default_factory=list)  # the agent's task list (update_tasks)
 
 
@@ -173,11 +176,11 @@ async def create_conversation(req: CreateConversationRequest):
     try:
         await db.execute(
             """
-            INSERT INTO conversations (id, title, model, system_prompt, profile_id, created_at, updated_at, agent_enabled, workspace, terminal_enabled)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO conversations (id, title, model, system_prompt, profile_id, created_at, updated_at, agent_enabled, workspace, terminal_enabled, web_enabled)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (conv_id, title, req.model, req.system_prompt, req.profile_id, now, now, int(req.agent_enabled), workspace,
-             int(req.terminal_enabled)),
+             int(req.terminal_enabled), int(req.web_enabled)),
         )
         await db.commit()
         return ConversationSummary(
@@ -241,6 +244,7 @@ async def get_conversation(conversation_id: str):
             agent_enabled=bool(conv["agent_enabled"]),
             workspace=conv["workspace"],
             terminal_enabled=bool(conv["terminal_enabled"]),
+            web_enabled=bool(conv["web_enabled"]),
             tasks=_stored_tasks(conv["tasks"]),
         )
     finally:
@@ -269,15 +273,17 @@ async def update_conversation(conversation_id: str, req: UpdateConversationReque
         new_agent = int(req.agent_enabled) if req.agent_enabled is not None else conv["agent_enabled"]
         new_workspace = _checked_workspace(req.workspace) if req.workspace is not None else conv["workspace"]
         new_terminal = int(req.terminal_enabled) if req.terminal_enabled is not None else conv["terminal_enabled"]
+        new_web = int(req.web_enabled) if req.web_enabled is not None else conv["web_enabled"]
         now = time.time()
 
         await db.execute(
             """
             UPDATE conversations
-            SET title = ?, system_prompt = ?, profile_id = ?, model = ?, agent_enabled = ?, workspace = ?, terminal_enabled = ?, updated_at = ?
+            SET title = ?, system_prompt = ?, profile_id = ?, model = ?, agent_enabled = ?, workspace = ?, terminal_enabled = ?,
+                web_enabled = ?, updated_at = ?
             WHERE id = ?
             """,
-            (new_title, new_prompt, new_profile, new_model, new_agent, new_workspace, new_terminal, now, conversation_id),
+            (new_title, new_prompt, new_profile, new_model, new_agent, new_workspace, new_terminal, new_web, now, conversation_id),
         )
         await db.commit()
 

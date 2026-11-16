@@ -10,11 +10,13 @@ export interface AgentRequestOptions {
   autoApprove?: boolean;
   /** Terminal is on for this chat: the model may propose commands (each one is approved). */
   terminal?: boolean;
+  /** Web is on for this chat: the model may search the web and read pages. */
+  web?: boolean;
 }
 
 const agentBody = (agent?: AgentRequestOptions | null) =>
   agent
-    ? { agent: { workspace: agent.workspace || null, auto_approve: Boolean(agent.autoApprove), terminal: Boolean(agent.terminal) } }
+    ? { agent: { workspace: agent.workspace || null, auto_approve: Boolean(agent.autoApprove), terminal: Boolean(agent.terminal), web: Boolean(agent.web) } }
     : {};
 
 export function useChatStream() {

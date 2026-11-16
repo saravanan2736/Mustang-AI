@@ -166,6 +166,7 @@ export interface ConversationDetail {
   messages: ChatMessage[];
   agent_enabled?: boolean;
   terminal_enabled?: boolean;
+  web_enabled?: boolean;
   tasks?: TaskItem[];
   workspace?: string | null;
 }

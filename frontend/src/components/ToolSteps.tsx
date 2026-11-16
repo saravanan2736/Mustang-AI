@@ -14,13 +14,15 @@ const TOOL_LABELS: Record<string, string> = {
   create_file: "Create file",
   edit_file: "Edit file",
   run_command: "Run command",
+  web_search: "Searched the web",
+  fetch_page: "Read web page",
 };
 
 /** The one argument worth showing in the card's title line. */
 function argumentSummary(raw: string): string {
   try {
     const args = JSON.parse(raw || "{}");
-    const value = args.path ?? args.pattern ?? args.query ?? args.expression ?? args.command;
+    const value = args.path ?? args.pattern ?? args.query ?? args.expression ?? args.command ?? args.url;
     return typeof value === "string" ? value : "";
   } catch {
     return raw.slice(0, 60);

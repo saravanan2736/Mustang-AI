@@ -284,6 +284,7 @@ export async function createConversation(data: {
   agent_enabled?: boolean;
   workspace?: string | null;
   terminal_enabled?: boolean;
+  web_enabled?: boolean;
 }): Promise<ConversationSummary> {
   const res = await apiFetch(`/api/conversations`, {
     method: "POST",
@@ -312,6 +313,8 @@ export async function updateConversation(
     workspace?: string;
     /** Terminal access for the agent (each command is still approved). */
     terminal_enabled?: boolean;
+    /** Web access for the agent (search and read pages). */
+    web_enabled?: boolean;
   }
 ): Promise<ConversationSummary> {
   const res = await apiFetch(`/api/conversations/${encodeURIComponent(id)}`, {
