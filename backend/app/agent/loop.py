@@ -53,12 +53,13 @@ MAX_ENGINE_RETRIES = 2
 ENGINE_WAIT_S = 240.0
 CUT_OFF_CALL = "Failed to parse tool call arguments"  # what llama-server answers when a call was cut off
 CUT_OFF_NOTE = ("[Your last tool call could not be read (its JSON arguments were broken or cut off), so it did NOT run and "
-                "nothing was written. Two usual causes: a double quote inside the file content that was not escaped "
-                "(inside the JSON string write every \" as \\\" and every line break as \\n; in code prefer single "
-                "quotes ' for strings and attributes), or the file was too long (keep each file under about 120 lines, "
-                "one file per create_file call, split pages into components). Try again.]")
-BROKEN_JSON_HINT = (" Inside a string value, write every double quote as \\\" and every line break as \\n; "
-                    "in code files prefer single quotes ' for strings and attributes so nothing needs escaping.")
+                "nothing was written. Usual causes: a double quote inside the file content that was not escaped, or a "
+                "file that was too long. Write the file again as a FENCED BLOCK in your reply instead of a tool call, "
+                "with the path in the first line: ```jsx path=src/App.jsx then the whole file then ``` (it is saved "
+                "exactly as written, nothing to escape). Keep each file under about 120 lines; split pages into "
+                "components.]")
+BROKEN_JSON_HINT = (" Instead of a tool call, write the file as a fenced block in your reply with the path in the first "
+                    "line, e.g. ```jsx path=src/App.jsx then the whole file then ```: it is saved exactly as written.")
 CODE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".css", ".scss", ".html", ".json",
                  ".py", ".rs", ".go", ".java", ".kt", ".c", ".h", ".cpp", ".cs", ".php", ".rb"}
 VERIFY_COMMAND = re.compile(r"\b(build|test|tests|pytest|tsc|lint|check|compile|cargo\s+(build|test|check)|go\s+(build|test|vet)|"
@@ -91,9 +92,11 @@ WORKSPACE_OPEN = "File tools work in the user's workspace folder; paths are rela
 WORKSPACE_NONE = "No workspace folder is open, so there are no file tools."
 CHANGES_ALLOWED = ("create_file (makes missing folders, replaces an existing file) and edit_file "
                    "show the change to the user, who approves or denies each one; if denied, don't repeat "
-                   "it unless asked. Read long files in parts (start_line/end_line). To rewrite a whole file use create_file (it replaces the file); use edit_file only for small changes: a long old_text is easy to get wrong. File content travels inside JSON, where one "
-                   "unescaped double quote breaks the whole call: in code use single quotes for strings and JSX "
-                   "attributes.")
+                   "it unless asked. Read long files in parts (start_line/end_line). To rewrite a whole file use create_file (it replaces the file); use edit_file only for small changes: a long old_text is easy to get wrong. "
+                   "BEST WAY to write a code file: put it in a fenced block in your reply, with the path in the first "
+                   "line, e.g. ```jsx path=src/App.jsx then the whole file then ``` (no tool call and no escaping: it "
+                   "is saved exactly as written, up to 4 files per reply). A create_file call carries the content "
+                   "inside JSON, where one unescaped double quote breaks the whole call.")
 NO_TERMINAL = "You cannot delete files or run programs."
 TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after the user approves it. Use it for "
                "builds, tests, git and scripts, not to read or write files. Run one small command at a time, read its "
@@ -178,7 +181,7 @@ async def _wait_for_approval(call_id: str, cancel: asyncio.Event) -> bool:
 
 @dataclass
 class AgentEvent:
-    kind: Literal["content", "reasoning", "tool_call", "approval", "tool_result", "assistant_turn", "tool_turn", "done"]
+    kind: Literal["content", "content_reset", "reasoning", "tool_call", "approval", "tool_result", "assistant_turn", "tool_turn", "done"]
     text: str = ""
     step: int = 0
     call_id: str = ""
@@ -290,6 +293,27 @@ def make_room(messages: list[ChatMessage], tools, wanted: int, n_ctx: int) -> in
         if shrink_history(messages, keep_recent=max(2, 8 - 2 * attempt), limit=300 // attempt):
             used = estimate_tokens(messages, tools)  # (nothing to cut at this level: try a harder one)
     return max(MIN_GENERATION, min(wanted, budget - used))
+
+
+# A file written as a fenced block in the reply instead of a tool call:  ```jsx path=src/App.jsx  ...code...  ```
+# File content inside a JSON tool call needs every quote and line break escaped, which small models get wrong
+# (one unescaped double quote in JSX breaks the call and nothing is written); a fenced block needs no escaping.
+FENCED_FILE = re.compile(r"```[ \t]*[\w+#.-]*[ \t]+(?:path|file)=[\"']?([^\s\"'`]+)[\"']?[^\n]*\n(.*?)\n[ \t]*```", re.S)
+MAX_FENCED_FILES = 4
+
+
+def files_from_fences(text: str) -> tuple[list[tuple[str, str]], str]:
+    """(files written as fenced blocks, the text with those blocks replaced by a short marker)."""
+    files: list[tuple[str, str]] = []
+
+    def take(m):
+        if len(files) < MAX_FENCED_FILES:
+            files.append((m.group(1), m.group(2) + "\n"))
+            return f"[file {m.group(1)}]"
+        return m.group(0)
+
+    cleaned = FENCED_FILE.sub(take, text)
+    return files, cleaned
 
 
 async def _wait_until_ready(engine: InferenceEngine, cancel: asyncio.Event, limit_s: float = ENGINE_WAIT_S) -> bool:
@@ -522,6 +546,16 @@ async def run_agent(
                 elif not text_calls:
                     # Malformed tags: show what was written.
                     yield AgentEvent("content", text=tags.held, step=step)
+            if not calls and not final_turn and ctx.workspace is not None and "```" in text:
+                fenced, cleaned = files_from_fences(text)
+                if fenced:
+                    # The model wrote file(s) as fenced blocks: run them as create_file calls (same diff, same approval).
+                    calls = [ToolCall(id=f"fence_{step}_{i}", function=ToolCallFunction(
+                        name="create_file", arguments=json.dumps({"path": p, "content": c}))) for i, (p, c) in enumerate(fenced)]
+                    text = cleaned
+                    yield AgentEvent("content_reset", step=step)  # the code was streamed to the screen as text
+                    if cleaned.strip():
+                        yield AgentEvent("content", text=cleaned.strip(), step=step)
             if (not calls and not final_turn and unverified and ctx.terminal and ctx.workspace is not None
                     and verify_nudges < MAX_VERIFY_NUDGES and step < max_steps - 1):
                 # Like a "stop" hook: the model is about to say it is done, but nothing checked its code.

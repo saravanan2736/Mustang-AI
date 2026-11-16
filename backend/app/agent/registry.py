@@ -94,9 +94,9 @@ def validate_arguments(spec: ToolSpec, raw: str) -> dict[str, Any]:
     try:
         args = json.loads(raw or "{}")
     except json.JSONDecodeError as e:
-        raise ToolError(f"Arguments are not valid JSON ({e.msg}). Send a JSON object. Inside a string value, write every "
-                        "double quote as \\\" and every line break as \\n; in code files prefer single quotes ' for "
-                        "strings and attributes so nothing needs escaping.")
+        raise ToolError(f"Arguments are not valid JSON ({e.msg}). Send a JSON object. To write a file without any "
+                        "escaping, put it in a fenced block in your reply with the path in the first line, e.g. "
+                        "```jsx path=src/App.jsx then the whole file then ```.")
     if args is None:
         args = {}
     if not isinstance(args, dict):

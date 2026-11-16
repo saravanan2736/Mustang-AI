@@ -355,7 +355,7 @@ async def test_a_tool_call_cut_off_by_the_token_limit_is_retried_not_fatal(scrip
     assert (ctx.workspace.root / "src" / "A.jsx").exists()
     assert events[-1].kind == "done" and events[-1].reason is None
     retry = engine.requests[1].messages[-1]
-    assert retry.role == "user" and "could not be read" in retry.content and "single" in retry.content
+    assert retry.role == "user" and "could not be read" in retry.content and "FENCED BLOCK" in retry.content
 
 
 @pytest.mark.asyncio
@@ -562,3 +562,53 @@ def test_make_room_leaves_requests_alone_when_the_window_is_unknown_or_roomy():
     msgs = [ChatMessage(role="user", content="hi")]
     assert loop.make_room(msgs, [], 6144, 0) == 6144
     assert loop.make_room(msgs, [], 6144, 32768) == 6144
+
+
+FENCE = "```"
+
+
+@pytest.mark.asyncio
+async def test_a_file_written_as_a_fenced_block_is_saved_exactly_as_written(scripted_engine, ctx):
+    code = 'const a = "x"\nexport default () => <div className="box">{a}</div>\n'
+    reply = f"I'll create the page.\n{FENCE}jsx path=src/App.jsx\n{code}{FENCE}\nThat is the file."
+    engine = scripted_engine([{"text": reply}, {"text": "Created it."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert (ctx.workspace.root / "src" / "App.jsx").read_text(encoding="utf-8") == code
+    kinds = [e.kind for e in events]
+    assert kinds.index("content_reset") < kinds.index("tool_call")
+    call = next(e for e in events if e.kind == "tool_call")
+    assert call.name == "create_file" and call.call_id.startswith("fence_")
+    turn = next(e for e in events if e.kind == "assistant_turn")
+    assert FENCE not in turn.message.content and "[file src/App.jsx]" in turn.message.content
+    assert events[-1].kind == "done" and events[-1].reason is None
+
+
+@pytest.mark.asyncio
+async def test_several_fenced_files_in_one_reply_are_all_saved_up_to_the_limit(scripted_engine, ctx):
+    blocks = "\n".join(f"{FENCE}js path=f{i}.js\nexport const n = {i}\n{FENCE}" for i in range(6))
+    engine = scripted_engine([{"text": blocks}, {"text": "ok"}])
+    await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    written = sorted(p.name for p in ctx.workspace.root.glob("f*.js"))
+    assert written == [f"f{i}.js" for i in range(loop.MAX_FENCED_FILES)]
+
+
+@pytest.mark.asyncio
+async def test_ordinary_code_blocks_and_chats_without_a_workspace_are_left_alone(scripted_engine, ctx):
+    answer = f"Example:\n{FENCE}js\nconsole.log(1)\n{FENCE}\nand an unfinished one {FENCE}jsx path=x.jsx\nconst a = 1"
+    engine = scripted_engine([{"text": answer}])
+    events = await _run(engine, ctx)
+    assert not any(e.kind in ("content_reset", "tool_call") for e in events)
+    assert not list(ctx.workspace.root.glob("x.jsx"))
+    no_ws = ToolContext(workspace=None, conversation_id="n")
+    engine = scripted_engine([{"text": f"{FENCE}js path=a.js\nx\n{FENCE}"}])
+    events = await _run(engine, no_ws)
+    assert not any(e.kind == "tool_call" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_a_fenced_file_outside_the_workspace_is_refused_like_any_create_file(scripted_engine, ctx):
+    engine = scripted_engine([{"text": f"{FENCE}js path=../evil.js\nx\n{FENCE}"}, {"text": "ok"}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    res = next(e for e in events if e.kind == "tool_result")
+    assert not res.ok
+    assert not (ctx.workspace.root.parent / "evil.js").exists()

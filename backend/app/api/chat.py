@@ -152,6 +152,9 @@ async def _stream_agent_response(
                 if ev.kind == "content":
                     answer.append(ev.text)
                     yield frame({"content": ev.text})
+                elif ev.kind == "content_reset":
+                    answer.clear()  # the text just streamed was a file written as a fenced block, not an answer
+                    yield frame({}, agent={"event": "content_reset", "step": ev.step})
                 elif ev.kind == "reasoning":
                     yield frame({"reasoning": ev.text})
                 elif ev.kind == "assistant_turn":

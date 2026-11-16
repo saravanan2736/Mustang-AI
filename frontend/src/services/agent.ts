@@ -6,7 +6,7 @@
 import { AgentStep, ChatMessage, TaskItem } from "../types";
 
 export interface AgentEvent {
-  event: "tool_call" | "approval_required" | "tool_result" | "done";
+  event: "tool_call" | "approval_required" | "tool_result" | "content_reset" | "done";
   summary?: string;
   diff?: string;
   step?: number;
@@ -70,6 +70,10 @@ function resultStatus(ok: boolean, text: string): AgentStep["status"] {
 /** Apply one streamed agent event to the assistant message being generated. */
 export function applyAgentEvent(msg: ChatMessage, ev: AgentEvent): ChatMessage {
   const steps = msg.steps ?? [];
+  if (ev.event === "content_reset") {
+    // The text streamed so far was a file written as a fenced block; it becomes a tool step, so it leaves the reply.
+    return { ...msg, content: "" };
+  }
   if (ev.event === "tool_call" && ev.call_id) {
     // Text streamed so far belonged to this tool step ("Let me check."), not to the answer.
     const note = msg.content.trim() || undefined;
