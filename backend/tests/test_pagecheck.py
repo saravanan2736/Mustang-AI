@@ -84,3 +84,17 @@ async def test_a_build_command_that_leaves_a_blank_page_is_not_counted_as_verifi
     result = next(e for e in events if e.kind == "tool_result" and e.name == "run_command").text
     assert result.startswith("Exit code: 0") and "BLANK or broken" in result and "useEffect is not defined" in result
     assert "have not run a successful build" in engine.requests[3].messages[-1].content, "a blank page still counts as unverified"
+
+
+STARTER_PAGE = ("<!doctype html><html><body><div id=root><section><h1>Get started</h1><p>Edit <code>src/App.jsx</code> and save to test HMR</p>"
+                "<h2>Documentation</h2><p>Your questions, answered</p><h2>Connect with us</h2><p>Join the Vite community</p></section></div></body></html>")
+
+
+def test_the_default_starter_page_is_reported_as_not_the_agents_work(tmp_path, monkeypatch):
+    _dist(tmp_path, STARTER_PAGE)
+    monkeypatch.setattr(pagecheck, "find_browser", lambda: "fake-browser")
+    monkeypatch.setattr(pagecheck.subprocess, "run",
+                        lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout=STARTER_PAGE.replace("<div id=root>", '<div id="root">'), stderr=""))
+    note = pagecheck.check_built_page(tmp_path)
+    assert "default Vite starter content" in note and "src/App.jsx" in note
+    assert pagecheck.is_blank_report(note), "it must not count as a verified build"

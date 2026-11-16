@@ -26,6 +26,7 @@ _BROWSERS = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
 )
+STARTER_MARKERS = ("save to test HMR", "Click on the Vite and React logos", "Edit src/App.jsx and save")  # the create-vite page
 RENDER_MIN_CHARS = 120  # less visible text than this in the page's root counts as blank
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -101,6 +102,10 @@ def check_built_page(folder: Path, started: float = 0.0, timeout: float = 45.0) 
 
     text, headings = _page_text(proc.stdout)
     errors = _page_errors(proc.stderr, port)
+    if any(m in text for m in STARTER_MARKERS) and not errors:
+        return ("Page check: the built page still shows the default Vite starter content (\"Get started\", the logos and "
+                "the counter), so none of your work is visible. src/main.jsx mounts src/App.jsx: rewrite src/App.jsx so it "
+                "renders your page (import and use your components there), then build again.")
     if len(text) >= RENDER_MIN_CHARS and not any("Uncaught" in e for e in errors):
         return f"Page check: the built page loaded in a headless browser and shows {len(text)} characters of text and {headings} headings."
     why = " Browser errors: " + " | ".join(errors) + "." if errors else ""
@@ -109,4 +114,5 @@ def check_built_page(folder: Path, started: float = 0.0, timeout: float = 45.0) 
 
 
 def is_blank_report(text: str) -> bool:
-    return "the built page is BLANK or broken" in text
+    """True for a page check that found a blank/broken page or only the default starter content."""
+    return "the built page is BLANK or broken" in text or "the built page still shows the default Vite starter" in text
