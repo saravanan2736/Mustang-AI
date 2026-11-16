@@ -19,6 +19,7 @@ import asyncio
 import collections
 import os
 import re
+import shutil
 import subprocess
 
 from app.agent.registry import Proposal, ToolContext, ToolError, ToolSpec, register
@@ -139,6 +140,17 @@ def powershell_form(command: str) -> str:
     return f"{parts[0].strip()}; if ({cond}) {{ {out} }}"
 
 
+def _powershell_exe() -> str:
+    """Full path of Windows PowerShell. A bare "powershell.exe" is only found through the backend's own PATH,
+    which can be missing the PowerShell folder when the app is started from the installed shortcut or the tray."""
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    for candidate in (os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+                      shutil.which("powershell.exe"), shutil.which("pwsh.exe")):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return "powershell.exe"
+
+
 def _argv(command: str) -> list[str]:
     if os.name == "nt":
         command = powershell_form(command)
@@ -146,7 +158,7 @@ def _argv(command: str) -> list[str]:
         # `powershell -Command` turns any failure into exit code 1. Pass a program's own exit code through
         # (builds and tests report their result that way), on a new line so a trailing # comment can't hide it.
         keep_code = "\n$ok = $?; $code = $LASTEXITCODE; if ($code) { exit $code }; if (-not $ok) { exit 1 }"
-        return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", utf8 + "$LASTEXITCODE = 0; " + command + keep_code]
+        return [_powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", utf8 + "$LASTEXITCODE = 0; " + command + keep_code]
     return ["/bin/sh", "-c", command]
 
 
@@ -174,6 +186,12 @@ async def run_command(command: str, cwd, timeout_s: int = DEFAULT_TIMEOUT_S, env
         popen_kw["start_new_session"] = True
     environment = clean_environment(env)
     path_key = next((k for k in environment if k.upper() == "PATH"), "PATH")
+    if os.name == "nt":  # make sure the system tools (powershell, where, git in System32 etc.) are reachable
+        root = environment.get("SystemRoot") or environment.get("windir") or r"C:\Windows"
+        have = {p.rstrip("\\").lower() for p in environment.get(path_key, "").split(os.pathsep) if p}
+        for extra in (os.path.join(root, "System32"), root, os.path.join(root, "System32", "WindowsPowerShell", "v1.0")):
+            if extra.lower() not in have:
+                environment[path_key] = (environment.get(path_key, "") + os.pathsep + extra).lstrip(os.pathsep)
     environment[path_key] = environment.get(path_key, "") + os.pathsep + "."  # last: a real tool always wins over a file here
     proc = await asyncio.create_subprocess_exec(
         *_argv(command), cwd=str(cwd), env=environment,
