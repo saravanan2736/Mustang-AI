@@ -21,7 +21,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
 
+from app.agent import pagecheck
 from app.agent.registry import Proposal, ToolContext, ToolError, ToolSpec, register
 from app.agent.workspace import WorkspaceError
 
@@ -317,6 +319,8 @@ def drop_redundant_cd(command: str, folder, workspace) -> tuple[str, bool]:
     return command[m.end():], True
 
 
+_BUILD_COMMAND = re.compile(r"(?:^|[\s;&|])(?:npm|pnpm|yarn|bun|npx)?\s*(?:run\s+)?(?:vite\s+)?build(?:\s|$)", re.I)
+
 # Where a build/test/compiler error points: "src/App.jsx:88:13", "src/App.tsx(2,18)", 'File "x.py", line 12'.
 _PATH_LINE = re.compile(
     r"((?:[A-Za-z]:)?[^\s:()'\"<>|]+\.(?:jsx?|tsx?|mjs|cjs|css|scss|vue|svelte|py|rs|go|java|kt|cs|cpp|c|h|html|json))[:(](\d+)"
@@ -381,10 +385,16 @@ def _prepare_run(args: dict, ctx: ToolContext) -> Proposal:
     summary = f"Run in {where}: {one_line[:140]}{'...' if len(one_line) > 140 else ''}"
 
     async def apply(call_id: str) -> str:
+        started = time.time()
         result = await run_command(command, folder, timeout_s)
         text = result.text(timeout_s)
         if result.exit_code not in (0, None):
             text += await asyncio.to_thread(source_context, result.output, folder, ws)
+        elif _BUILD_COMMAND.search(command):
+            # A build passing says nothing about the page working: open it and report (None = nothing to check).
+            note = await asyncio.to_thread(pagecheck.check_built_page, folder, started)
+            if note:
+                text += chr(10) + chr(10) + note
         return text
 
     shown = f"$ {command}"

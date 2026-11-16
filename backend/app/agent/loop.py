@@ -25,7 +25,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Literal
 
-from app.agent import terminal
+from app.agent import pagecheck, terminal
 from app.agent.tasks import prompt_section as task_section
 from app.agent.changes import ChangeError
 from app.agent.textcalls import OPEN as OPEN_TAG, TagFilter, extract_text_calls
@@ -656,8 +656,9 @@ async def run_agent(
                                 if (os.path.splitext(written)[1].lower() in SOURCE_SUFFIXES
                                         and not any(h in os.path.basename(written).lower() for h in CONFIG_FILE_HINTS)):
                                     code_changes += 1
-                            elif result.startswith("Exit code: 0") and VERIFY_COMMAND.search(str(applied_args.get("command", ""))):
-                                unverified = False
+                            elif (result.startswith("Exit code: 0") and VERIFY_COMMAND.search(str(applied_args.get("command", "")))
+                                    and not pagecheck.is_blank_report(result)):
+                                unverified = False  # (a build whose page is blank does not count as checked)
                             if call.function.name == terminal.COMMAND_TOOL:
                                 if result.startswith("Exit code: 0"):
                                     failed_commands = 0
