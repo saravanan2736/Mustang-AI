@@ -152,9 +152,9 @@ async def test_listing_again_after_a_change_is_not_a_repeat(scripted_engine, ws_
 
 @pytest.mark.asyncio
 async def test_listing_twice_with_no_change_still_stops(scripted_engine, ws_ctx):
-    engine = scripted_engine([{"calls": [LIST]}] * 3 + [{"text": "ok"}])
+    engine = scripted_engine([{"calls": [LIST]}] * 6 + [{"text": "ok"}])
     events = await _run(engine, ws_ctx)
-    assert [e.ok for e in events if e.kind == "tool_result"] == [True, False, False]
+    assert [e.ok for e in events if e.kind == "tool_result"] == [True, True, True, True, False]
     assert events[-1].reason == "repeated_calls"
 
 

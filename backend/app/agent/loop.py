@@ -44,6 +44,10 @@ APPROVAL_TIMEOUT_S = 600.0
 # cut long create_file calls off in the middle.
 AGENT_MIN_TOKENS = 6144
 
+MAX_READONLY_REPEATS = 4  # the same read-only call, nothing changed in between: this many times, then the run stops
+REPEAT_NOTE = "[Same call as before and nothing has changed since: don't repeat it. Use this and take the next step.]\n"
+CONTEXT_FULL = "exceeds the available context size"  # llama-server's 400 when the prompt does not fit
+MAX_CONTEXT_TRIMS = 3
 ENGINE_RESTARTED = "stopped responding and is being restarted"  # what the engine raises after it restarts a hung llama-server
 MAX_ENGINE_RETRIES = 2
 ENGINE_WAIT_S = 240.0
@@ -87,7 +91,7 @@ WORKSPACE_OPEN = "File tools work in the user's workspace folder; paths are rela
 WORKSPACE_NONE = "No workspace folder is open, so there are no file tools."
 CHANGES_ALLOWED = ("create_file (makes missing folders, replaces an existing file) and edit_file "
                    "show the change to the user, who approves or denies each one; if denied, don't repeat "
-                   "it unless asked. Read long files in parts (start_line/end_line). File content travels inside JSON, where one "
+                   "it unless asked. Read long files in parts (start_line/end_line). To rewrite a whole file use create_file (it replaces the file); use edit_file only for small changes: a long old_text is easy to get wrong. File content travels inside JSON, where one "
                    "unescaped double quote breaks the whole call: in code use single quotes for strings and JSX "
                    "attributes.")
 NO_TERMINAL = "You cannot delete files or run programs."
@@ -223,6 +227,36 @@ def project_notes(workspace) -> str:
     return ""
 
 
+def shrink_history(messages: list[ChatMessage], keep_recent: int, limit: int = 300) -> bool:
+    """Make the older part of the run's history smaller, in place; True if anything got shorter. Old tool results
+    are cut to `limit` characters and the contents of old file-writing calls are dropped (the files are on disk and
+    can be read again). The newest `keep_recent` messages are never touched."""
+    changed = False
+    cut = max(0, len(messages) - keep_recent)
+    for i in range(cut):
+        m = messages[i]
+        if m.role == "tool" and isinstance(m.content, str) and len(m.content) > limit + 60:
+            left = len(m.content) - limit
+            messages[i] = m.model_copy(update={"content": m.content[:limit] + f"\n[... {left} characters left out to save space ...]"})
+            changed = True
+        elif m.role == "assistant" and m.tool_calls:
+            new_calls = []
+            for call in m.tool_calls:
+                args = call.function.arguments
+                if len(args) > limit + 60 and call.function.name in ("create_file", "edit_file"):
+                    try:
+                        data = json.loads(args)
+                        data = {k: (f"[{len(v)} characters omitted: already written to disk]" if isinstance(v, str) and len(v) > 200 else v)
+                                for k, v in data.items()}
+                        call = call.model_copy(update={"function": call.function.model_copy(update={"arguments": json.dumps(data)})})
+                        changed = True
+                    except ValueError:
+                        pass
+                new_calls.append(call)
+            messages[i] = m.model_copy(update={"tool_calls": new_calls})
+    return changed
+
+
 async def _wait_until_ready(engine: InferenceEngine, cancel: asyncio.Event, limit_s: float = ENGINE_WAIT_S) -> bool:
     """Wait for the engine to be READY again (after a restart); False if it fails, or on timeout or Stop."""
     waited = 0.0
@@ -286,7 +320,16 @@ async def _execute(call: ToolCall, ctx: ToolContext, seen: dict[str, _Seen], ver
     prev = seen.get(key)
     # (Terminal commands count too: the same command again with no change in between gives the same result,
     # and every run needs the user's approval, so a loop of them is a loop of clicks.)
-    if prev is not None and prev.version == version and (not spec.needs_approval or name == terminal.COMMAND_TOOL):
+    repeat_note = ""
+    read_only_repeat = not spec.needs_approval and name != terminal.COMMAND_TOOL
+    if prev is not None and prev.version == version and read_only_repeat and prev.ok:
+        # A read-only call again with nothing changed: the model may simply have lost the earlier result (old tool
+        # output is shortened to save context). Give it the real result again, with a warning, a few times.
+        prev.count += 1
+        if prev.count > MAX_READONLY_REPEATS:
+            raise _Repeated()
+        repeat_note = REPEAT_NOTE
+    elif prev is not None and prev.version == version and (not spec.needs_approval or name == terminal.COMMAND_TOOL):
         if prev.ok:
             prev.count += 1
             if prev.count == 2:
@@ -321,6 +364,8 @@ async def _execute(call: ToolCall, ctx: ToolContext, seen: dict[str, _Seen], ver
         remember(False)
         return False, f"Error: {name} failed unexpectedly."
     remember(True)
+    if repeat_note and isinstance(result, str):
+        result = repeat_note + result
     if isinstance(result, Proposal):
         return True, result
     if len(result) > MAX_RESULT_CHARS:
@@ -349,6 +394,7 @@ async def run_agent(
         schemas = {t.name: t.parameters for t in available_tools(ctx)}
         failed_steps = 0
         reads: dict[str, tuple[int, int]] = {}  # file -> (workspace version, reads in a row at that version)
+        context_trims = 0  # times the history was shrunk because it did not fit the context window
         engine_retries = 0  # model turns asked again after the engine was restarted
         unverified = False  # code was written and no successful build/test ran after it
         verify_nudges = 0
@@ -394,6 +440,13 @@ async def run_agent(
                     # ask the model for this turn again instead of throwing the whole run away.
                     engine_retries += 1
                     if await _wait_until_ready(engine, cancel):
+                        continue
+                    raise
+                if CONTEXT_FULL in str(e) and context_trims < MAX_CONTEXT_TRIMS and not final_turn:
+                    # The history outgrew the context window by a few tokens (the engine's own fitting is an
+                    # estimate). Shrink the old part harder each time and ask again.
+                    context_trims += 1
+                    if shrink_history(messages, keep_recent=max(2, 8 - 2 * context_trims), limit=300 // context_trims):
                         continue
                     raise
                 if CUT_OFF_CALL not in str(e):

@@ -500,3 +500,27 @@ async def test_engine_restarts_are_retried_only_twice(scripted_engine, ctx):
     with pytest.raises(RuntimeError, match="stopped responding"):
         await _run(engine, ctx)
     assert len(engine.requests) == loop.MAX_ENGINE_RETRIES + 1
+
+
+FULL = {"error": 'llama-server error 400: {"error":{"code":400,"message":"request (16398 tokens) exceeds the available context size (16384 tokens), try increasing it","type":"exceed_context_size_error"}}'}
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_that_does_not_fit_is_shrunk_and_asked_again(scripted_engine, ctx):
+    big = "x" * 5000
+    make = lambda i: ("create_file", json.dumps({"path": f"f{i}.txt", "content": big}))  # noqa: E731
+    read = ("read_file", json.dumps({"path": "f1.txt"}))
+    engine = scripted_engine([{"calls": [make(1)]}, {"calls": [make(2)]}, {"calls": [make(3)]}, {"calls": [read]}, FULL, {"text": "Done."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert events[-1].kind == "done" and events[-1].reason is None
+    full_size = lambda req: sum(len(m.content or "") + sum(len(c.function.arguments) for c in (m.tool_calls or [])) for m in req.messages)  # noqa: E731
+    before, after = engine.requests[4], engine.requests[5]  # the request that failed, and its retry
+    assert full_size(after) < full_size(before) - 4000
+    assert "omitted: already written to disk" in "".join(c.function.arguments for m in after.messages for c in (m.tool_calls or []))
+    assert after.messages[-1].role == "tool", "the newest messages are untouched"
+
+
+@pytest.mark.asyncio
+async def test_context_errors_give_up_when_nothing_can_be_shrunk(scripted_engine, ctx):
+    with pytest.raises(RuntimeError, match="exceeds the available context"):
+        await _run(scripted_engine([FULL]), ctx)

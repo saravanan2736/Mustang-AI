@@ -86,11 +86,13 @@ async def test_bad_calls_get_an_error_result_and_the_model_continues(scripted_en
 @pytest.mark.asyncio
 async def test_repeated_identical_calls_are_stopped(scripted_engine):
     same = ("calculator", '{"expression": "2+2"}')
-    engine = scripted_engine([{"calls": [same]}] * 3 + [{"text": "4"}])
+    engine = scripted_engine([{"calls": [same]}] * 6 + [{"text": "4"}])
     events = await _run(engine)
     results = [e for e in events if e.kind == "tool_result"]
-    assert [r.ok for r in results] == [True, False, False]
-    assert "already called" in results[1].text and "no more tool calls" in results[2].text
+    # a read-only call again with nothing changed gives its real result with a warning, a few times; then the run stops
+    assert [r.ok for r in results] == [True, True, True, True, False]
+    assert "Same call as before" in results[1].text and results[1].text.rstrip().endswith("4")
+    assert "no more tool calls" in results[4].text
     assert events[-1].reason == "repeated_calls"
     assert engine.requests[-1].tool_choice == "none", "the last turn must answer without tools"
 
