@@ -133,6 +133,8 @@ TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after t
                "postcss.config.js (Tailwind v4 does not use them). Keep the template's own files (index.html, "
                "src/main.jsx) and put your components in .jsx files; if the project has a tsconfig it is TypeScript: "
                "then use .tsx files only. "
+               "Do not add extra npm packages (icon, animation or UI libraries) unless the user asks: their names and exports "
+               "change between versions and your memory of them is out of date. Use inline SVG, emoji and plain CSS. "
                "After writing or changing code, ALWAYS run the project's build or tests (for a web project `npm run build`) "
                "and fix every error it prints before you tell the user it is done; if you can't make it pass, say what "
                "still fails. Read a file once and remember it: don't re-read the same file again and again. "
