@@ -22,10 +22,18 @@ The saved chat from the installed app (50+ steps, no project) had three separate
 |---|---|
 | Before | No project. `npm` not found, quoting loop |
 | 1 | Scaffold (`npm create vite`) and `npm install tailwindcss @tailwindcss/vite` worked. Stopped when `edit_file` refused `vite.config.js` ("no program or script files (.js)") |
-| 2 | `.js` allowed. Died when a long `App.jsx` call hit the token limit and llama-server answered 500 ("Failed to parse tool call arguments"), which crashed the whole run |
-| 3 | Cut-off calls are retried with a "make the file smaller" note; the model split the page into 6 components plus mock data and styles (about 15 source files), ran `npm run build`, which failed on one wrong CSS import; step limit (45) reached before the fix |
-| 4 | Build output was full of colour codes; stripped. The model chose the TypeScript template, created `hero.tsx` and `Hero.tsx` (same file on Windows), then re-read `App.tsx` 13 times: stopped as a repeated call |
-| 5 | Wrote 8 components. Test harness hung after a cut-off call (the engine process had exited); not investigated further |
+| 2 | `.js` allowed. Died when a long tool call was broken and llama-server answered 500 ("Failed to parse tool call arguments"), which crashed the whole run |
+| 3 | Broken calls are retried; the model split the page into components (about 15 source files) and ran `npm run build`, which failed on one wrong CSS import; step limit reached before the fix |
+| 4 | Colour codes in build output stripped. The model chose the TypeScript template, created `hero.tsx` and `Hero.tsx` (same file on Windows), then re-read `App.tsx` 13 times |
+| 5 | Wrote 8 components; the test harness hung after the engine process exited |
+| 7 | Crashed on the final no-tools turn: the model's JSON had an unescaped double quote (not a token cut-off, as I had assumed) |
+| 8 | **Built.** 6 components + mock data, the agent's own `npm run build` passed (exit 0), my independent build passed (exit 0, 32 kB of Tailwind CSS), and the served page showed hero, About, Skills, 5 projects and Contact. The harness then hung after the engine was restarted |
+| 9 | Independent build passed. The run itself crashed at step 25: the prompt grew to 16,398 tokens against a 16,384 context (llama-server 400) |
+| 10 | Stopped after 18 steps with "repeated_calls" while still on the stock template: a failed whole-file edit, then re-reads of the same file were treated as a loop |
+| 11 | **Finished by itself** in 28 steps / 210 s: scaffold, Tailwind install, mock data (5 projects), `App.jsx`, styles, three in-loop builds that passed, a final summary. Independent build exit 0; the served page has hero, About, 5 named projects, tech stack and contact |
+
+Runs 8 and 11 are the same task on the same model, with the fixes below in place at the time; runs 3-5, 7, 9 and 10 each
+stopped on a different failure that was then fixed. Eleven runs on one task and one model are evidence, not a benchmark.
 
 ## Changes this led to (all covered by tests)
 
@@ -37,11 +45,20 @@ The saved chat from the installed app (50+ steps, no project) had three separate
 - The model is told to write small files, never to write files through the shell, to verify with the build, and not to start dev servers.
 - The final turn after a step limit or failure streak tells the model to answer with what it found.
 - Default step limit 24 -> 40.
+- Before it finishes, a reply that wrote code but never ran a successful build or test gets a reminder to do so (twice at most), like a stop hook.
+- Whole-file rewrites use `create_file`; a name that differs from an existing file only by case is refused (Windows would overwrite the old file and keep its spelling).
+- Broken tool-call JSON (usually an unescaped double quote in file content) gets specific advice instead of "too long"; on the final no-tools turn it ends the reply instead of crashing.
+- When llama-server was restarted after a hang, the loop waits for the engine and asks the same turn again (twice at most) instead of losing the run.
+- When the prompt does not fit the context window, old tool output and the contents of old file writes are shrunk and the turn is asked again.
+- Repeating a read-only call with nothing changed returns the real result with a warning (up to 4 times) instead of an error, because old tool output is shortened to save context and the model may need it again.
 - Web search and page reading (see README); `AGENTS.md` / `CLAUDE.md` in the workspace are read into the prompt.
 
 ## What this does not show
 
-- A 9B local model does not reliably finish a project like this on its own. It wrote the files, installed the
-  dependencies and ran the build, but the finished, building site was not produced in any run.
-- Results vary between runs (different template, different mistakes). Five runs is not a benchmark.
-- Larger models were not tested.
+- A 9B local model is not Claude Code or Codex. In the two clean runs it produced a building, complete-looking site,
+  but the code has small mistakes (a project description repeated in the hero; one run duplicated text on every card),
+  and its design is generic. Expect to review the result.
+- Results vary between runs (different template, different mistakes); a bad run can still stop early. Eleven runs on
+  one task and one model is not a benchmark, and larger models were not tested.
+- The test script is not part of the product; it calls the same `run_agent` loop the app uses, with commands and
+  file changes auto-approved.
