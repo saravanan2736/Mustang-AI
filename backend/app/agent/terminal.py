@@ -317,6 +317,51 @@ def drop_redundant_cd(command: str, folder, workspace) -> tuple[str, bool]:
     return command[m.end():], True
 
 
+# Where a build/test/compiler error points: "src/App.jsx:88:13", "src/App.tsx(2,18)", 'File "x.py", line 12'.
+_PATH_LINE = re.compile(
+    r"((?:[A-Za-z]:)?[^\s:()'\"<>|]+\.(?:jsx?|tsx?|mjs|cjs|css|scss|vue|svelte|py|rs|go|java|kt|cs|cpp|c|h|html|json))[:(](\d+)"
+    r"|File \"([^\"]+)\", line (\d+)")
+SOURCE_CONTEXT_LOCATIONS = 2
+SOURCE_CONTEXT_RADIUS = 6
+
+
+def source_context(output: str, folder, workspace) -> str:
+    """Lines around the file:line spots that a failed command's output names, so the model sees the broken code
+    without spending a step on read_file. Only files inside the workspace (never node_modules); at most a few spots."""
+    root = workspace.root.resolve()
+    seen: set[tuple[str, int]] = set()
+    blocks: list[str] = []
+    for m in _PATH_LINE.finditer(output):
+        raw = m.group(1) or m.group(3)
+        line_no = int(m.group(2) or m.group(4))
+        try:
+            # (an absolute `raw` makes `folder / raw` that same absolute path)
+            candidates = [folder / raw, workspace.root / raw]
+            path = next((c.resolve() for c in candidates if c.is_file()), None)
+            if path is None:
+                continue
+            rel = path.relative_to(root)  # ValueError: outside the workspace
+            if "node_modules" in rel.parts:
+                continue
+            key = (str(rel), line_no)
+            if key in seen:
+                continue
+            seen.add(key)
+            if path.stat().st_size > 2_000_000:
+                continue
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except (OSError, ValueError):
+            continue
+        if not 1 <= line_no <= len(lines):
+            continue
+        lo, hi = max(1, line_no - SOURCE_CONTEXT_RADIUS), min(len(lines), line_no + SOURCE_CONTEXT_RADIUS)
+        body = chr(10).join(f"{'>' if n == line_no else ' '} {n:>4} | {lines[n - 1][:200]}" for n in range(lo, hi + 1))
+        blocks.append(f"Source around {str(rel).replace(chr(92), '/')}:{line_no}:" + chr(10) + body)
+        if len(blocks) >= SOURCE_CONTEXT_LOCATIONS:
+            break
+    return (chr(10) + chr(10) + (chr(10) + chr(10)).join(blocks)) if blocks else ""
+
+
 def _prepare_run(args: dict, ctx: ToolContext) -> Proposal:
     command = args["command"]
     check_command(command)
@@ -337,7 +382,10 @@ def _prepare_run(args: dict, ctx: ToolContext) -> Proposal:
 
     async def apply(call_id: str) -> str:
         result = await run_command(command, folder, timeout_s)
-        return result.text(timeout_s)
+        text = result.text(timeout_s)
+        if result.exit_code not in (0, None):
+            text += await asyncio.to_thread(source_context, result.output, folder, ws)
+        return text
 
     shown = f"$ {command}"
     if dropped_cd:

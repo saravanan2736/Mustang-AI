@@ -692,3 +692,29 @@ async def test_a_config_file_edit_does_not_count_as_writing_the_code(scripted_en
     engine = scripted_engine([{"calls": [_cmd("a")]}, {"calls": [_cmd("b")]}, {"calls": [cfg]}, {"text": "Ready!"}, {"text": "I changed only the config."}])
     await _run_prompt(engine, ctx, "Create a site", approve, auto_approve=True)
     assert "did not create or change any code file" in engine.requests[4].messages[-1].content
+
+
+@pytest.mark.asyncio
+async def test_a_failed_command_that_names_a_source_line_shows_the_code_around_it(scripted_engine, ctx):
+    src = ctx.workspace.root / "src"
+    src.mkdir()
+    (src / "Footer.jsx").write_text("\n".join(f"line {i}" for i in range(1, 21)) + "\n", encoding="utf-8")
+    (ctx.workspace.root / "node_modules" / "pkg").mkdir(parents=True)
+    (ctx.workspace.root / "node_modules" / "pkg" / "x.js").write_text("a\nb\nc\n", encoding="utf-8")
+    cmd = ("run_command", json.dumps({"command": "Write-Output 'src/Footer.jsx:8:13 Unexpected token'; "
+                                                  "Write-Output 'node_modules/pkg/x.js:2:1 hmm'; Write-Output 'nope/missing.js:3'; exit 1"}))
+    events = await _run_prompt(scripted_engine([{"calls": [cmd]}, {"text": "ok"}]), ctx, "fix it", lambda cid: loop.resolve_approval(cid, True))
+    out = next(e for e in events if e.kind == "tool_result").text
+    assert out.startswith("Exit code: 1")
+    assert "Source around src/Footer.jsx:8:" in out
+    assert ">    8 | line 8" in out and "     2 | line 2" in out and "    14 | line 14" in out
+    assert "node_modules" not in out.split("Source around", 1)[1] and "missing.js" not in out.split("Source around", 1)[1]
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_succeeds_gets_no_source_context(ctx):
+    (ctx.workspace.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    ok = await terminal.run_command("Write-Output 'a.py:1 fine'", ctx.workspace.root, 20)
+    assert ok.exit_code == 0
+    assert terminal.source_context("File \"" + str(ctx.workspace.root / "a.py") + "\", line 1", ctx.workspace.root, ctx.workspace).startswith("\n\nSource around a.py:1:")
+    assert terminal.source_context("see ../outside.py:3", ctx.workspace.root, ctx.workspace) == ""
