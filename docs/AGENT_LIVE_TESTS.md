@@ -29,7 +29,7 @@ without an import) or the unchanged starter template with the new components nev
 ## Results
 
 About 55 runs in total. Early runs (1 to 11) were mostly crashes and stalls that led to the fixes below. The runs after
-the page check existed (series 12 to 15, 12 runs):
+the page check existed (series 12 to 16, 15 runs):
 
 | Series | Runs | Verified success | What the others did |
 |---|---|---|---|
@@ -37,11 +37,14 @@ the page check existed (series 12 to 15, 12 runs):
 | 13 | 48-50 | 1 | TypeScript template mixed with .jsx files; Tailwind configured as a PostCSS plugin (step limit) |
 | 14 | 51-53 | 1 | two ended on the unchanged starter page (now detected) |
 | 15 | 54-56 | 2 | one added an icon library and imported icons that no longer exist (step limit) |
+| 16 (final code) | 57-59 | 3 | all three passed the checks; one (run 57) rendered a real page with a single featured project although five were asked for, which none of the checks can see |
 
-That is 6 of 12: **about half of the runs end with a verified working site; the rest stop with an honest failure
-(step limit, or a message that something still fails) instead of claiming success.** Two of the failures were the
-starter-page case that the final version now catches, and the icon-library case now has a prompt rule; neither fix
-has had its own series of runs yet. The pages from successful runs (checked in a browser) have a hero, About,
+That is 9 of 15 that pass the checks (one of them short of the request, see run 57): **roughly half to two thirds of
+the runs end with a verified working site; the rest stop with an honest failure (step limit, or a message that
+something still fails) instead of claiming success.** Series 16 ran the final code, including the starter-page check
+and the no-extra-packages rule, and passed 3 of 3; that is a small sample. Two of the failures were the
+starter-page case that the final version catches, and the icon-library case has a prompt rule; series 16 is the only
+run of these fixes. The pages from successful runs (checked in a browser) have a hero, About,
 Projects (5), Skills and Contact sections; the code has small mistakes and a generic design.
 
 A better model would very likely do better; larger models were not tested (a 27B model runs at 2-3 tokens/s on this PC).
@@ -75,4 +78,6 @@ without one).
 - The page check needs Edge or Chrome on the PC (switch it off with `MUSTANG_PAGE_CHECK=0`). It runs the page the model
   wrote inside a headless browser with a temporary profile; it is not a sandbox.
 - Web search results depend on Bing/DuckDuckGo pages, the models sometimes ignore what they read, and Wikipedia is
-  refused (HTTP 403) because it requires a contact address in the request.
+  refused (HTTP 403) because it requires a contact address in the request. Setting `MUSTANG_WEB_CONTACT` to your own
+  email or web address adds one (a request with a contact address was accepted in a test; this was not re-tested after
+  the setting was added).

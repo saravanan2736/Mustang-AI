@@ -18,6 +18,7 @@ import asyncio
 import base64
 import html as html_lib
 import ipaddress
+import os
 import re
 import socket
 import time
@@ -40,6 +41,15 @@ def _block_duckduckgo() -> None:
 # Pages are asked for with an honest name first (Wikipedia refuses clients that pretend to be a browser); a site
 # that answers 403/429 to that gets one more try with a browser-style name. Search pages always use the browser style.
 USER_AGENT = "MustangAI/0.1 (local desktop assistant) httpx"
+
+
+def user_agent() -> str:
+    """The honest User-Agent. Wikimedia sites refuse a client that gives no way to contact its operator, so if the
+    user sets MUSTANG_WEB_CONTACT (an email or a web address of their own) it is added; nothing is sent by default."""
+    contact = os.environ.get("MUSTANG_WEB_CONTACT", "").strip()[:120]
+    if not contact or any(c in contact for c in "\r\n()"):
+        return USER_AGENT
+    return f"MustangAI/0.1 (local desktop assistant; {contact}) httpx"
 BROWSER_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                                  "Chrome/124.0 Safari/537.36", "Accept-Language": "en"}
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
@@ -56,7 +66,7 @@ _TEXT_TYPES = ("text/", "application/xhtml", "application/json", "application/xm
 
 def _make_client() -> httpx.AsyncClient:
     """Replaced in tests."""
-    return httpx.AsyncClient(timeout=HTTP_TIMEOUT_S, headers={"User-Agent": USER_AGENT, "Accept-Language": "en"})
+    return httpx.AsyncClient(timeout=HTTP_TIMEOUT_S, headers={"User-Agent": user_agent(), "Accept-Language": "en"})
 
 
 def _public(ip: str) -> bool:

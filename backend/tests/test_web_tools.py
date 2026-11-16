@@ -233,3 +233,12 @@ async def test_github_api_failure_falls_back_to_the_page_and_other_github_urls_a
     seen.clear()
     await web._fetch_page({"url": "https://github.com/a/b/issues"}, ToolContext(web=True))
     assert seen == ["github.com/a/b/issues"], "only repository and release pages use the API"
+
+
+def test_the_user_agent_names_the_operator_only_when_the_user_sets_a_contact(monkeypatch):
+    monkeypatch.delenv("MUSTANG_WEB_CONTACT", raising=False)
+    assert web.user_agent() == web.USER_AGENT and "@" not in web.user_agent()
+    monkeypatch.setenv("MUSTANG_WEB_CONTACT", "  https://example.org/me  ")
+    assert web.user_agent() == "MustangAI/0.1 (local desktop assistant; https://example.org/me) httpx"
+    monkeypatch.setenv("MUSTANG_WEB_CONTACT", "bad)\nInjected: header")  # no header injection, no broken parentheses
+    assert web.user_agent() == web.USER_AGENT
