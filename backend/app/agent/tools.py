@@ -12,6 +12,7 @@ import os
 import re
 from pathlib import Path
 
+from app.agent import staticcheck
 from app.agent.registry import ToolContext, ToolError, ToolSpec, register
 from app.agent.workspace import WorkspaceError
 
@@ -577,7 +578,7 @@ def _prepare_create(path: str, content: str, ctx: ToolContext):
     async def apply(call_id: str) -> str:
         await asyncio.to_thread(apply_change, ws, target, data, kind="create", call_id=call_id,
                                 conversation_id=ctx.conversation_id, expected_sha256=None, make_dirs=new_dirs)
-        return f"Created {rel}{folders} ({n} line{'s' if n != 1 else ''})."
+        return f"Created {rel}{folders} ({n} line{'s' if n != 1 else ''})." + staticcheck.note_for(rel, content)
 
     return Proposal(summary=f"Create {rel}{folders} ({n} line{'s' if n != 1 else ''})",
                     diff=_diff("", content, rel, True), apply=apply)
@@ -615,7 +616,7 @@ def _prepare_replace(ws, target: Path, path: str, content: str, ctx: ToolContext
     async def apply(call_id: str) -> str:
         await asyncio.to_thread(apply_change, ws, target, data, kind="edit", call_id=call_id,
                                 conversation_id=ctx.conversation_id, expected_sha256=before_sha)
-        return f"Replaced {rel} ({n} line{'s' if n != 1 else ''}). The previous version is kept for Undo."
+        return f"Replaced {rel} ({n} line{'s' if n != 1 else ''}). The previous version is kept for Undo." + staticcheck.note_for(rel, new_norm)
 
     return Proposal(summary=f"Replace {rel} ({n} line{'s' if n != 1 else ''})",
                     diff=_diff(old_norm, new_norm, rel, False), apply=apply)
@@ -666,7 +667,7 @@ def _prepare_edit(path: str, old_text: str, new_text: str, ctx: ToolContext):
     async def apply(call_id: str) -> str:
         await asyncio.to_thread(apply_change, ws, target, data, kind="edit", call_id=call_id,
                                 conversation_id=ctx.conversation_id, expected_sha256=before_sha)
-        return f"Edited {rel} (+{added} −{removed} lines). The previous version is kept for Undo."
+        return f"Edited {rel} (+{added} −{removed} lines). The previous version is kept for Undo." + staticcheck.note_for(rel, updated)
 
     return Proposal(summary=f"Edit {rel} (+{added} −{removed} lines)", diff=diff, apply=apply)
 
