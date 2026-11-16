@@ -276,7 +276,7 @@ async def test_a_programs_own_exit_code_is_reported_not_a_generic_1(ctx):
 @pytest.mark.asyncio
 async def test_a_streak_of_failing_commands_gets_a_warning_and_then_a_wrap_up(scripted_engine, ctx):
     fail = lambda i: ("run_command", json.dumps({"command": f"Write-Output try{i}; exit 3"}))  # noqa: E731
-    engine = scripted_engine([{"calls": [fail(i)]} for i in range(1, 8)] + [{"text": "It keeps failing; here is why."}])
+    engine = scripted_engine([{"calls": [fail(i)]} for i in range(1, loop.COMMAND_STREAK_STOP + 2)] + [{"text": "It keeps failing; here is why."}])
     events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True))
     results = [e for e in events if e.kind == "tool_result"]
     assert len(results) == loop.COMMAND_STREAK_STOP, "the reply stopped using tools after the streak"
@@ -472,8 +472,8 @@ async def test_a_failing_build_keeps_the_reminder_but_it_gives_up_after_two(scri
 @pytest.mark.asyncio
 async def test_a_broken_call_on_the_final_turn_ends_the_reply_instead_of_crashing(scripted_engine, ctx):
     ok_but_failing = ("run_command", json.dumps({"command": "Write-Output x; exit 4"}))
-    # Six failed commands force the wrap-up turn; there the model writes another broken call and the engine answers 500.
-    script = [{"calls": [("run_command", json.dumps({"command": f"Write-Output n{i}; exit 4"}))]} for i in range(6)] + [CUT]
+    # A streak of failed commands forces the wrap-up turn; there the model writes another broken call and the engine answers 500.
+    script = [{"calls": [("run_command", json.dumps({"command": f"Write-Output n{i}; exit 4"}))]} for i in range(loop.COMMAND_STREAK_STOP)] + [CUT]
     engine = scripted_engine(script)
     events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True))
     assert events[-1].kind == "done" and events[-1].reason == "tool_errors"
@@ -546,15 +546,15 @@ async def test_a_reply_is_never_allowed_more_tokens_than_the_context_has_room_fo
 
 
 @pytest.mark.asyncio
-async def test_a_nearly_full_context_shrinks_the_history_before_the_reply_allowance(scripted_engine, ctx):
+async def test_a_long_history_does_not_squeeze_the_reply_while_the_engine_can_trim_it(scripted_engine, ctx):
+    """The engine drops/shortens old history itself, so the reply allowance follows what will really be sent: a chat
+    with lots of old tool output must still leave room for a whole file."""
     big = "y" * 4000
     make = lambda i: ("create_file", json.dumps({"path": f"g{i}.txt", "content": big}))  # noqa: E731
-    engine = _with_context(scripted_engine([{"calls": [make(1)]}, {"calls": [make(2)]}, {"calls": [make(3)]}, {"text": "Done."}]), 8000)
+    script = [{"calls": [make(i)]} for i in range(1, 6)] + [{"text": "Done."}]
+    engine = _with_context(scripted_engine(script), 16384)
     await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
-    last = engine.requests[-1]
-    assert last.max_tokens >= 1024
-    assert "omitted: already written to disk" in "".join(c.function.arguments for m in last.messages for c in (m.tool_calls or []))
-    assert loop.estimate_tokens(last.messages, last.tools) + last.max_tokens <= 8000 - loop.CONTEXT_MARGIN + 1
+    assert all(r.max_tokens >= 4096 for r in engine.requests), [r.max_tokens for r in engine.requests]
 
 
 def test_make_room_leaves_requests_alone_when_the_window_is_unknown_or_roomy():
@@ -612,3 +612,12 @@ async def test_a_fenced_file_outside_the_workspace_is_refused_like_any_create_fi
     res = next(e for e in events if e.kind == "tool_result")
     assert not res.ok
     assert not (ctx.workspace.root.parent / "evil.js").exists()
+
+
+def test_make_room_gives_the_reply_what_the_fitted_prompt_leaves_and_never_less_than_the_minimum():
+    from app.core.engine_base import ChatMessage
+    huge = [ChatMessage(role="user", content="x" * 200000)]  # the current turn alone is too big to trim
+    assert loop.make_room(huge, [], 6144, 16384) == loop.MIN_GENERATION
+    some = [ChatMessage(role="user", content="x" * 30000)]  # about 10000 tokens at 3 characters per token
+    allowed = loop.make_room(some, [], 6144, 16384)
+    assert loop.MIN_GENERATION <= allowed <= 6144 and allowed < 6144

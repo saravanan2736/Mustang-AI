@@ -72,7 +72,7 @@ READ_REPEAT_NOTE = 3  # reading the same file this many times with no change in 
 READ_REPEAT_HINT = ("\n\n[You have read {path} {n} times with nothing changed in between. You already have its content "
                     "above: edit it, create what is missing, or run the build. Don't read it again.]")
 COMMAND_STREAK_NOTE = 3  # after this many failed commands in a row the result carries a warning
-COMMAND_STREAK_STOP = 6  # ... and after this many the reply is wrapped up (explain what blocks it)
+COMMAND_STREAK_STOP = 8  # ... and after this many the reply is wrapped up (explain what blocks it)
 COMMAND_STREAK_HINT = ("\n\n[{n} commands in a row have failed. Don't try more variations of the same idea. Write files "
                        "with create_file (not through the shell), or stop and tell the user exactly what is blocking.]")
 FINAL_TURN_NOTE = ("[Tool use is over for this reply.] Do not call any tool. Answer the user's last question now in "
@@ -262,7 +262,6 @@ def shrink_history(messages: list[ChatMessage], keep_recent: int, limit: int = 3
 
 CONTEXT_MARGIN = 768  # tokens always left free in the context window
 MIN_GENERATION = 1024  # the least a reply may ever be allowed to generate
-WANTED_ROOM = 4096  # room a reply should have: if less is left, the history is shrunk first (a file cut off mid-way is useless)
 CHARS_PER_TOKEN = 3.0  # a cautious estimate for code and JSON
 
 
@@ -282,18 +281,20 @@ async def _context_size(engine: InferenceEngine) -> int:
 
 def make_room(messages: list[ChatMessage], tools, wanted: int, n_ctx: int) -> int:
     """How many tokens this reply may generate. llama-server can hang when the prompt plus the reply do not fit the
-    context window (seen: silent until the engine's hang detector restarted it), so the history is shrunk first and
-    only then is the reply's allowance lowered. Returns `wanted` unchanged if the window is unknown or there is room."""
+    context window (seen: silent until the engine's hang detector restarted it). The engine trims the history it
+    sends (app.core.history.fit_messages), so the size is measured on what will really be sent, and the reply gets
+    what is left, never less than MIN_GENERATION. Returns `wanted` unchanged if the window is unknown."""
     if n_ctx <= 0:
         return wanted
-    budget = n_ctx - CONTEXT_MARGIN
-    used = estimate_tokens(messages, tools)
-    for attempt in range(1, 4):
-        if used + min(wanted, WANTED_ROOM) <= budget:
-            break
-        if shrink_history(messages, keep_recent=max(2, 8 - 2 * attempt), limit=300 // attempt):
-            used = estimate_tokens(messages, tools)  # (nothing to cut at this level: try a harder one)
-    return max(MIN_GENERATION, min(wanted, budget - used))
+    from app.core import history
+    from app.core.llama_engine import _wire_message
+
+    wire_tools = [t.model_dump(exclude_none=True) for t in tools] if tools else None
+    fitted, _ = history.fit_messages([_wire_message(m) for m in messages], n_ctx, wanted, wire_tools)
+    used = sum(history._msg_tokens(m) for m in fitted)
+    if wire_tools:
+        used += history.estimate_tokens(json.dumps(wire_tools, default=str))
+    return max(MIN_GENERATION, min(wanted, n_ctx - CONTEXT_MARGIN - used))
 
 
 # A file written as a fenced block in the reply instead of a tool call:  ```jsx path=src/App.jsx  ...code...  ```
