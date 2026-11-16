@@ -621,3 +621,46 @@ def test_make_room_gives_the_reply_what_the_fitted_prompt_leaves_and_never_less_
     some = [ChatMessage(role="user", content="x" * 30000)]  # about 10000 tokens at 3 characters per token
     allowed = loop.make_room(some, [], 6144, 16384)
     assert loop.MIN_GENERATION <= allowed <= 6144 and allowed < 6144
+
+
+async def _run_prompt(engine, ctx, prompt, on_approval=None, **kw):
+    events = []
+    async for ev in loop.run_agent(engine, ChatCompletionRequest(messages=[{"role": "user", "content": prompt}]), ctx, **kw):
+        events.append(ev)
+        if ev.kind == "approval" and on_approval and not ev.extra.get("auto"):
+            asyncio.get_running_loop().call_soon(on_approval, ev.call_id)
+    return events
+
+
+def _cmd(text):
+    return ("run_command", json.dumps({"command": f"Write-Output {text}"}))
+
+
+@pytest.mark.asyncio
+async def test_reporting_success_without_writing_any_code_for_a_create_request_gets_one_reminder(scripted_engine, ctx):
+    steps = [{"calls": [_cmd("scaffold")]}, {"calls": [_cmd("install")]}, {"calls": [_cmd("build-ok")]}]
+    engine = scripted_engine(steps + [{"text": "The portfolio is ready!"}, {"calls": [MAKE_JSX]}, {"calls": [_cmd("build-again")]},
+                                      {"text": "Now it is."}])
+    events = await _run_prompt(engine, ctx, "Create a portfolio website", lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert (ctx.workspace.root / "src" / "App.jsx").exists()
+    reminder = engine.requests[4].messages[-1]
+    assert reminder.role == "user" and "did not create or change any code file" in reminder.content
+    assert events[-1].kind == "done" and events[-1].reason is None
+
+
+@pytest.mark.asyncio
+async def test_no_code_reminder_only_for_create_requests_after_several_steps_and_only_once(scripted_engine, ctx):
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    three = [{"calls": [_cmd(t)]} for t in ("a", "b", "c")]
+    # a question, not a create request: no reminder
+    engine = scripted_engine(three + [{"text": "Here is the answer."}])
+    await _run_prompt(engine, ctx, "Explain what these commands do", approve)
+    assert len(engine.requests) == 4
+    # too few steps: no reminder
+    engine = scripted_engine([{"calls": [_cmd("a")]}, {"text": "Done."}])
+    await _run_prompt(engine, ctx, "Create a site", approve)
+    assert len(engine.requests) == 2
+    # reminded once, then allowed to finish even if it still writes nothing
+    engine = scripted_engine(three + [{"text": "Done."}, {"text": "Nothing needed changing."}])
+    events = await _run_prompt(engine, ctx, "Build a landing page", approve)
+    assert len(engine.requests) == 5 and events[-1].kind == "done"

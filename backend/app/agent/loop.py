@@ -67,6 +67,11 @@ VERIFY_COMMAND = re.compile(r"\b(build|test|tests|pytest|tsc|lint|check|compile|
 VERIFY_NOTE = ("[Before you finish: you changed code in this reply but have not run a successful build or test since. "
                "Run the project's build or tests now (for a web project `npm run build`) and fix every error it prints. "
                "Only answer the user after it passes, or say plainly what still fails.]")
+CREATE_REQUEST = re.compile(r"\b(create|build|make|generate|write|implement|develop|set ?up|scaffold|design|code)\b", re.I)
+NO_CODE_NOTE = ("[You are about to report the work as done, but in this reply you did not create or change any code file. "
+                "If the user's request needs code, write it now (one file at a time, then build). If nothing needed "
+                "changing, say plainly that you changed nothing. Do not describe work that was not done.]")
+MIN_STEPS_FOR_NO_CODE_CHECK = 3
 MAX_VERIFY_NUDGES = 2
 READ_REPEAT_NOTE = 3  # reading the same file this many times with no change in between adds a hint
 READ_REPEAT_HINT = ("\n\n[You have read {path} {n} times with nothing changed in between. You already have its content "
@@ -279,6 +284,13 @@ async def _context_size(engine: InferenceEngine) -> int:
         return 0
 
 
+def _last_user_text(messages: list[ChatMessage]) -> str:
+    for m in reversed(messages):
+        if m.role == "user" and not (m.content or "").startswith("["):
+            return m.content or ""
+    return ""
+
+
 def make_room(messages: list[ChatMessage], tools, wanted: int, n_ctx: int) -> int:
     """How many tokens this reply may generate. llama-server can hang when the prompt plus the reply do not fit the
     context window (seen: silent until the engine's hang detector restarted it). The engine trims the history it
@@ -457,6 +469,9 @@ async def run_agent(
         reads: dict[str, tuple[int, int]] = {}  # file -> (workspace version, reads in a row at that version)
         context_trims = 0  # times the history was shrunk because it did not fit the context window
         engine_retries = 0  # model turns asked again after the engine was restarted
+        code_changes = 0  # code files created or changed in this reply
+        tool_steps = 0  # tool calls made in this reply
+        no_code_nudged = False
         unverified = False  # code was written and no successful build/test ran after it
         verify_nudges = 0
         cut_offs = 0  # model turns whose tool call was cut off by the token limit
@@ -558,6 +573,15 @@ async def run_agent(
                     yield AgentEvent("content_reset", step=step)  # the code was streamed to the screen as text
                     if cleaned.strip():
                         yield AgentEvent("content", text=cleaned.strip(), step=step)
+            if (not calls and not final_turn and not no_code_nudged and code_changes == 0 and ctx.terminal
+                    and ctx.workspace is not None and tool_steps >= MIN_STEPS_FOR_NO_CODE_CHECK
+                    and step < max_steps - 1 and CREATE_REQUEST.search(_last_user_text(messages))):
+                # Like the build check: a reply that ran several steps for a "create/build" request without writing
+                # any code must not report success (seen: a stock project template reported as the finished site).
+                no_code_nudged = True
+                messages.append(ChatMessage(role="assistant", content=text or "(done)"))
+                messages.append(ChatMessage(role="user", content=NO_CODE_NOTE))
+                continue
             if (not calls and not final_turn and unverified and ctx.terminal and ctx.workspace is not None
                     and verify_nudges < MAX_VERIFY_NUDGES and step < max_steps - 1):
                 # Like a "stop" hook: the model is about to say it is done, but nothing checked its code.
@@ -569,6 +593,7 @@ async def run_agent(
                 yield AgentEvent("done", finish_reason="stop" if calls else (finish or "stop"), reason=wrap_up_reason, step=step)
                 return
 
+            tool_steps += len(calls)
             assistant = ChatMessage(role="assistant", content=text, tool_calls=calls)
             yield AgentEvent("assistant_turn", message=assistant, step=step)
             messages.append(assistant)
@@ -613,6 +638,7 @@ async def run_agent(
                             if call.function.name != terminal.COMMAND_TOOL:
                                 if os.path.splitext(str(applied_args.get("path", "")))[1].lower() in CODE_SUFFIXES:
                                     unverified = True
+                                    code_changes += 1
                             elif result.startswith("Exit code: 0") and VERIFY_COMMAND.search(str(applied_args.get("command", ""))):
                                 unverified = False
                             if call.function.name == terminal.COMMAND_TOOL:
