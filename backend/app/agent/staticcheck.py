@@ -183,3 +183,24 @@ def unused_files(root: str, rel_paths: list[str]) -> list[str]:
                     and ".config." not in os.path.basename(full)):
                 unused.append(rel.replace(chr(92), "/"))
     return unused[:8]
+
+
+def project_language_note(root: str, rel_path: str) -> str:
+    """A warning when a .js/.jsx file is written inside a TypeScript project (a tsconfig above it): the build runs
+    `tsc` first and fails on untyped modules ("Could not find a declaration file"), seen after the model picked the
+    react-ts template and then wrote .jsx components. Empty string when all is well."""
+    ext = os.path.splitext(rel_path)[1].lower()
+    if ext not in (".js", ".jsx") or os.path.basename(rel_path).lower().endswith((".config.js", ".config.mjs")):
+        return ""
+    folder = os.path.dirname(os.path.join(root, rel_path))
+    root = os.path.normpath(root)
+    while True:
+        if any(os.path.isfile(os.path.join(folder, n)) for n in ("tsconfig.json", "tsconfig.app.json")):
+            if "src" in os.path.relpath(os.path.join(root, rel_path), folder).replace(chr(92), "/").split("/"):
+                return (f"\nWarning: this project is TypeScript (it has a tsconfig), so a {ext} file under src makes the "
+                        f"build's type check fail. Write it as {ext.replace('js', 'ts')} instead and import it without an extension.")
+            return ""
+        parent = os.path.dirname(folder)
+        if os.path.normpath(folder) == root or parent == folder:
+            return ""
+        folder = parent

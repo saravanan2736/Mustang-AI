@@ -102,3 +102,15 @@ def test_unused_check_ignores_projects_without_an_entry_and_files_outside_src(tm
     _web_project(tmp_path)
     (tmp_path / "app" / "vite.config.js").write_text("export default {}", encoding="utf-8")
     assert staticcheck.unused_files(str(tmp_path), ["app/vite.config.js"]) == []
+
+
+def test_a_jsx_file_inside_a_typescript_project_gets_a_warning(tmp_path):
+    (tmp_path / "app" / "src" / "components").mkdir(parents=True)
+    (tmp_path / "app" / "tsconfig.json").write_text("{}", encoding="utf-8")
+    note = staticcheck.project_language_note(str(tmp_path), "app/src/components/Hero.jsx")
+    assert "TypeScript" in note and ".tsx" in note
+    assert staticcheck.project_language_note(str(tmp_path), "app/src/components/Hero.tsx") == ""
+    assert staticcheck.project_language_note(str(tmp_path), "app/vite.config.js") == ""
+    assert staticcheck.project_language_note(str(tmp_path), "other/src/Hero.jsx") == ""  # no tsconfig there
+    (tmp_path / "plain" / "src").mkdir(parents=True)
+    assert staticcheck.project_language_note(str(tmp_path), "plain/src/App.jsx") == ""
