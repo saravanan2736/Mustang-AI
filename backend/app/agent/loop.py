@@ -257,6 +257,41 @@ def shrink_history(messages: list[ChatMessage], keep_recent: int, limit: int = 3
     return changed
 
 
+CONTEXT_MARGIN = 768  # tokens always left free in the context window
+MIN_GENERATION = 1024  # the least a reply may be allowed to generate; below this the history is shrunk first
+CHARS_PER_TOKEN = 2.8  # a cautious estimate for code and JSON
+
+
+def estimate_tokens(messages: list[ChatMessage], tools) -> int:
+    chars = sum(len(m.content or "") + sum(len(c.function.arguments) + len(c.function.name) for c in (m.tool_calls or []))
+                + 12 for m in messages)
+    chars += sum(len(json.dumps(t.model_dump(exclude_none=True))) for t in tools or [])
+    return int(chars / CHARS_PER_TOKEN)
+
+
+async def _context_size(engine: InferenceEngine) -> int:
+    try:
+        return int(getattr(await engine.get_status(), "context_size", 0) or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def make_room(messages: list[ChatMessage], tools, wanted: int, n_ctx: int) -> int:
+    """How many tokens this reply may generate. llama-server can hang when the prompt plus the reply do not fit the
+    context window (seen: silent until the engine's hang detector restarted it), so the history is shrunk first and
+    only then is the reply's allowance lowered. Returns `wanted` unchanged if the window is unknown or there is room."""
+    if n_ctx <= 0:
+        return wanted
+    budget = n_ctx - CONTEXT_MARGIN
+    used = estimate_tokens(messages, tools)
+    for attempt in range(1, 4):
+        if used + min(wanted, MIN_GENERATION * 2) <= budget:
+            break
+        if shrink_history(messages, keep_recent=max(2, 8 - 2 * attempt), limit=300 // attempt):
+            used = estimate_tokens(messages, tools)  # (nothing to cut at this level: try a harder one)
+    return max(MIN_GENERATION, min(wanted, budget - used))
+
+
 async def _wait_until_ready(engine: InferenceEngine, cancel: asyncio.Event, limit_s: float = ENGINE_WAIT_S) -> bool:
     """Wait for the engine to be READY again (after a restart); False if it fails, or on timeout or Stop."""
     waited = 0.0
@@ -406,11 +441,12 @@ async def run_agent(
         while True:
             step += 1
             final_turn = wrap_up_reason is not None
+            allowed_tokens = make_room(messages, tools, max(request.max_tokens, AGENT_MIN_TOKENS), await _context_size(engine))
             req = request.model_copy(update={  # own copy of the list: a sent request never changes
                 # On the last turn tell the model plainly to answer (the note is not stored in the chat).
                 "messages": [*messages, ChatMessage(role="user", content=FINAL_TURN_NOTE)] if final_turn else list(messages),
                 "tools": tools, "tool_choice": "none" if final_turn else "auto",
-                "max_tokens": max(request.max_tokens, AGENT_MIN_TOKENS),
+                "max_tokens": allowed_tokens,
                 # While the agent works, "auto" means no thinking: faster, same accuracy (see engine_base).
                 "thinking": "off" if request.thinking == "auto" else request.thinking,
             })

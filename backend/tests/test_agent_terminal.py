@@ -524,3 +524,41 @@ async def test_a_prompt_that_does_not_fit_is_shrunk_and_asked_again(scripted_eng
 async def test_context_errors_give_up_when_nothing_can_be_shrunk(scripted_engine, ctx):
     with pytest.raises(RuntimeError, match="exceeds the available context"):
         await _run(scripted_engine([FULL]), ctx)
+
+
+def _with_context(engine, n_ctx):
+    from app.core.engine_base import EngineState, EngineStatus
+
+    async def status():
+        return EngineStatus(state=EngineState.READY, model_name="scripted.gguf", context_size=n_ctx)
+    engine.get_status = status
+    return engine
+
+
+@pytest.mark.asyncio
+async def test_a_reply_is_never_allowed_more_tokens_than_the_context_has_room_for(scripted_engine, ctx):
+    engine = _with_context(scripted_engine([{"text": "Hi."}]), 6000)
+    events = await _run(engine, ctx)
+    req = engine.requests[0]
+    assert events[-1].reason is None
+    assert 1024 <= req.max_tokens < loop.AGENT_MIN_TOKENS
+    assert loop.estimate_tokens(req.messages, req.tools) + req.max_tokens <= 6000 - loop.CONTEXT_MARGIN + 1
+
+
+@pytest.mark.asyncio
+async def test_a_nearly_full_context_shrinks_the_history_before_the_reply_allowance(scripted_engine, ctx):
+    big = "y" * 4000
+    make = lambda i: ("create_file", json.dumps({"path": f"g{i}.txt", "content": big}))  # noqa: E731
+    engine = _with_context(scripted_engine([{"calls": [make(1)]}, {"calls": [make(2)]}, {"calls": [make(3)]}, {"text": "Done."}]), 8000)
+    await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    last = engine.requests[-1]
+    assert last.max_tokens >= 1024
+    assert "omitted: already written to disk" in "".join(c.function.arguments for m in last.messages for c in (m.tool_calls or []))
+    assert loop.estimate_tokens(last.messages, last.tools) + last.max_tokens <= 8000 - loop.CONTEXT_MARGIN + 1
+
+
+def test_make_room_leaves_requests_alone_when_the_window_is_unknown_or_roomy():
+    from app.core.engine_base import ChatMessage
+    msgs = [ChatMessage(role="user", content="hi")]
+    assert loop.make_room(msgs, [], 6144, 0) == 6144
+    assert loop.make_room(msgs, [], 6144, 32768) == 6144
