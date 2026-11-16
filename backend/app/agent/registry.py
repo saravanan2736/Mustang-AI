@@ -94,9 +94,11 @@ def validate_arguments(spec: ToolSpec, raw: str) -> dict[str, Any]:
     try:
         args = json.loads(raw or "{}")
     except json.JSONDecodeError as e:
-        raise ToolError(f"Arguments are not valid JSON ({e.msg}). Send a JSON object. To write a file without any "
-                        "escaping, put it in a fenced block in your reply with the path in the first line, e.g. "
-                        "```jsx path=src/App.jsx then the whole file then ```.")
+        raise ToolError(f"Arguments are not valid JSON ({e.msg}). Send a JSON object. If the call was a long file it was "
+                        "probably cut off at the reply limit: write files of at most about 100 lines, one per call, and "
+                        "split big pages into components. To write a file without any escaping, put it in a fenced "
+                        "block in your reply with the path in the first line, e.g. ```jsx path=src/App.jsx then the "
+                        "whole file then ```.")
     if args is None:
         args = {}
     if not isinstance(args, dict):

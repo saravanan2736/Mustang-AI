@@ -261,8 +261,9 @@ def shrink_history(messages: list[ChatMessage], keep_recent: int, limit: int = 3
 
 
 CONTEXT_MARGIN = 768  # tokens always left free in the context window
-MIN_GENERATION = 1024  # the least a reply may be allowed to generate; below this the history is shrunk first
-CHARS_PER_TOKEN = 2.8  # a cautious estimate for code and JSON
+MIN_GENERATION = 1024  # the least a reply may ever be allowed to generate
+WANTED_ROOM = 4096  # room a reply should have: if less is left, the history is shrunk first (a file cut off mid-way is useless)
+CHARS_PER_TOKEN = 3.0  # a cautious estimate for code and JSON
 
 
 def estimate_tokens(messages: list[ChatMessage], tools) -> int:
@@ -288,7 +289,7 @@ def make_room(messages: list[ChatMessage], tools, wanted: int, n_ctx: int) -> in
     budget = n_ctx - CONTEXT_MARGIN
     used = estimate_tokens(messages, tools)
     for attempt in range(1, 4):
-        if used + min(wanted, MIN_GENERATION * 2) <= budget:
+        if used + min(wanted, WANTED_ROOM) <= budget:
             break
         if shrink_history(messages, keep_recent=max(2, 8 - 2 * attempt), limit=300 // attempt):
             used = estimate_tokens(messages, tools)  # (nothing to cut at this level: try a harder one)
