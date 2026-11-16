@@ -271,3 +271,146 @@ async def test_a_programs_own_exit_code_is_reported_not_a_generic_1(ctx):
     assert (await terminal.run_command("Get-Item does_not_exist_zzz", root, 30)).exit_code == 1, "a failed cmdlet is a failure"
     assert (await terminal.run_command("cmd /c exit 7  # a trailing comment", root, 30)).exit_code == 7
     assert (await terminal.run_command("cmd /c exit 4; Write-Output after", root, 30)).exit_code == 4, "a program's failure is not hidden by a later cmdlet"
+
+
+@pytest.mark.asyncio
+async def test_a_streak_of_failing_commands_gets_a_warning_and_then_a_wrap_up(scripted_engine, ctx):
+    fail = lambda i: ("run_command", json.dumps({"command": f"Write-Output try{i}; exit 3"}))  # noqa: E731
+    engine = scripted_engine([{"calls": [fail(i)]} for i in range(1, 8)] + [{"text": "It keeps failing; here is why."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True))
+    results = [e for e in events if e.kind == "tool_result"]
+    assert len(results) == loop.COMMAND_STREAK_STOP, "the reply stopped using tools after the streak"
+    assert "commands in a row have failed" not in results[1].text
+    assert "3 commands in a row have failed" in results[2].text
+    done = events[-1]
+    assert done.kind == "done" and done.reason == "tool_errors"
+
+
+@pytest.mark.asyncio
+async def test_a_working_command_resets_the_failure_streak(scripted_engine, ctx):
+    bad = lambda i: ("run_command", json.dumps({"command": f"Write-Output bad{i}; exit 3"}))  # noqa: E731
+    good = ("run_command", json.dumps({"command": "Write-Output fine"}))
+    plan = [bad(1), bad(2), good, bad(3), bad(4), good]
+    engine = scripted_engine([{"calls": [c]} for c in plan] + [{"text": "Done."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True))
+    assert not any("commands in a row have failed" in e.text for e in events if e.kind == "tool_result")
+    assert events[-1].reason is None
+
+
+def test_the_prompt_says_to_write_files_with_create_file_not_the_shell():
+    assert "ONLY with create_file and edit_file" in loop.TERMINAL_ON and "npm create vite" in loop.TERMINAL_ON
+
+
+def test_agents_md_is_added_to_the_prompt_and_capped(tmp_path):
+    from app.core.engine_base import ChatMessage
+    ws = Workspace(tmp_path)
+    ctx_ = ToolContext(workspace=ws, terminal=True)
+    msgs = [ChatMessage(role="user", content="hi")]
+    assert "Project notes" not in loop._with_agent_prompt(msgs, ctx_)[0].content
+    (tmp_path / "AGENTS.md").write_text("Run tests with `pytest -q`.\n" + "x" * 5000, encoding="utf-8")
+    prompt = loop._with_agent_prompt(msgs, ctx_)[0].content
+    assert "Project notes from AGENTS.md" in prompt and "pytest -q" in prompt and "[cut]" in prompt
+    assert len(prompt) < len(loop.TERMINAL_ON) + loop.PROJECT_NOTE_CHARS + 6000
+    (tmp_path / "AGENTS.md").unlink()
+    (tmp_path / "CLAUDE.md").write_text("Use tabs.", encoding="utf-8")
+    assert "Project notes from CLAUDE.md" in loop._with_agent_prompt(msgs, ctx_)[0].content
+
+
+def test_source_files_can_be_written_and_dangerous_ones_never(tmp_path):
+    from app.agent import tools
+    ws = Workspace(tmp_path)
+    plain = ToolContext(workspace=ws, conversation_id="p")
+    term = ToolContext(workspace=ws, conversation_id="t", terminal=True)
+    tools._prepare_create("vite.config.js", "export default {}", plain)  # web projects are .js
+    tools._prepare_create("vite.config.js", "export default {}", term)
+    for name in ("setup.ps1", "build.bat", "run.cmd"):  # shell scripts: only with Terminal on
+        with pytest.raises(ToolError, match="Terminal"):
+            tools._prepare_create(name, "x", plain)
+        tools._prepare_create(name, "x", term)
+    for name in ("a.exe", "a.vbs", "a.msi", "a.lnk", "a.reg", "a.dll", "a.hta", "a.jse"):  # never
+        for c in (plain, term):
+            with pytest.raises(ToolError, match="program and script"):
+                tools._prepare_create(name, "x", c)
+
+
+@pytest.mark.asyncio
+async def test_editing_an_existing_js_file_works(scripted_engine, ctx):
+    (ctx.workspace.root / "vite.config.js").write_text("export default { a: 1 }\n", encoding="utf-8")
+    edit = ("edit_file", json.dumps({"path": "vite.config.js", "old_text": "a: 1", "new_text": "a: 2"}))
+    events = await _run(scripted_engine([{"calls": [edit]}, {"text": "Done."}]), ctx, lambda cid: loop.resolve_approval(cid, True),
+                        auto_approve=True)
+    res = next(e for e in events if e.kind == "tool_result")
+    assert res.ok, res.text
+    assert "a: 2" in (ctx.workspace.root / "vite.config.js").read_text(encoding="utf-8")
+
+
+CUT = {"error": 'llama-server error 500: {"error":{"code":500,"message":"Failed to parse tool call arguments as JSON: x"}}'}
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_cut_off_by_the_token_limit_is_retried_not_fatal(scripted_engine, ctx):
+    make = ("create_file", json.dumps({"path": "src/A.jsx", "content": "export const A = () => null\n"}))
+    engine = scripted_engine([CUT, {"calls": [make]}, {"text": "Done."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert (ctx.workspace.root / "src" / "A.jsx").exists()
+    assert events[-1].kind == "done" and events[-1].reason is None
+    retry = engine.requests[1].messages[-1]
+    assert retry.role == "user" and "too long and was cut off" in retry.content
+
+
+@pytest.mark.asyncio
+async def test_repeated_cut_offs_end_with_an_explanation_and_other_engine_errors_still_raise(scripted_engine, ctx):
+    engine = scripted_engine([CUT, CUT, CUT, {"text": "The file was too big to write in one go."}])
+    events = await _run(engine, ctx)
+    assert events[-1].reason == "tool_errors"
+    with pytest.raises(RuntimeError, match="out of memory"):
+        await _run(scripted_engine([{"error": "llama-server error 500: out of memory"}]), ctx)
+
+
+@pytest.mark.asyncio
+async def test_colour_codes_are_removed_from_command_output(ctx):
+    cmd = "[Console]::Out.Write([char]27 + '[31mred error' + [char]27 + '[0m' + [char]10 + 'plain')"
+    res = await terminal.run_command(cmd, ctx.workspace.root, 20)
+    assert "red error" in res.output and "plain" in res.output and "\x1b" not in res.output and "[31m" not in res.output
+
+
+@pytest.mark.asyncio
+async def test_commands_run_with_plain_output_settings(ctx):
+    res = await terminal.run_command("Write-Output \"$env:NO_COLOR|$env:CI\"", ctx.workspace.root, 20)
+    assert "1|1" in res.output
+
+
+def test_a_redundant_leading_cd_is_dropped_only_when_it_names_the_folder_it_runs_in(tmp_path):
+    ws = Workspace(tmp_path)
+    app_dir = tmp_path / "app"
+    (app_dir / "inner").mkdir(parents=True)
+    drop = terminal.drop_redundant_cd
+    assert drop("cd app && npm run build", app_dir, ws) == ("npm run build", True)
+    assert drop('cd "app"; npm run build', app_dir, ws) == ("npm run build", True)
+    assert drop("Set-Location app; npm test", app_dir, ws) == ("npm test", True)
+    assert drop("cd inner && npm run build", app_dir, ws)[1] is False  # a real sub-folder: keep it
+    assert drop("cd other && ls", app_dir, ws)[1] is False  # not this folder: the command fails on its own
+    assert drop("cd app && npm run build", tmp_path, ws)[1] is False  # from the top, app exists: keep
+    assert drop("npm run build", app_dir, ws) == ("npm run build", False)
+
+
+@pytest.mark.asyncio
+async def test_the_proposal_shows_that_the_cd_was_left_out_and_the_command_runs(scripted_engine, ctx):
+    (ctx.workspace.root / "app").mkdir()
+    cmd = ("run_command", json.dumps({"command": "cd app && Write-Output ran-in-app", "folder": "app"}))
+    events = await _run(scripted_engine([{"calls": [cmd]}, {"text": "Done."}]), ctx, lambda cid: loop.resolve_approval(cid, True))
+    approval = next(e for e in events if e.kind == "approval")
+    assert "leading cd was left out" in approval.extra["diff"]
+    out = next(e for e in events if e.kind == "tool_result")
+    assert out.text.startswith("Exit code: 0") and "ran-in-app" in out.text
+
+
+@pytest.mark.asyncio
+async def test_rereading_a_file_with_nothing_changed_gets_a_hint(scripted_engine, ctx):
+    (ctx.workspace.root / "App.tsx").write_text("export const a = 1\n", encoding="utf-8")
+    read = lambda a, b: ("read_file", json.dumps({"path": "App.tsx", "start_line": a, "end_line": b}))  # noqa: E731
+    engine = scripted_engine([{"calls": [read(1, 1)]}, {"calls": [read(1, 2)]}, {"calls": [read(1, 3)]}, {"text": "ok"}])
+    events = await _run(engine, ctx)
+    results = [e.text for e in events if e.kind == "tool_result"]
+    assert "times with nothing changed" not in results[1]
+    assert "3 times with nothing changed" in results[2]

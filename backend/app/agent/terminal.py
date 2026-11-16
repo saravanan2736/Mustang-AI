@@ -37,6 +37,9 @@ _NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 _running: set = set()  # processes started by run_command, so Stop can end them
 _stopped: set[int] = set()  # pids ended by Stop (not by timeout or on their own)
 
+# Colour and cursor codes that build tools print; to a model they are noise that hides the actual message.
+_ANSI = re.compile(re.escape(chr(27) + "[") + "[0-9;?]*[ -/]*[@-~]|" + re.escape(chr(27) + "]") + "[^" + chr(7) + chr(27) + "]*(?:" + chr(7) + "|" + re.escape(chr(27) + chr(92)) + ")")
+
 _SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)", re.IGNORECASE)
 
 # Never run, even approved. Not a complete list and not a sandbox; see the module docstring.
@@ -68,6 +71,41 @@ def check_command(command: str) -> None:
     for pattern, what in _REFUSED:
         if pattern.search(command):
             raise ToolError(f"Refused: this looks like {what}. Agent mode never runs system-level commands, even when the user approves.")
+
+
+def _registry_path_entries() -> list[str]:
+    """The folders on the user's and the machine's PATH as Windows stores them. A program started from a shortcut,
+    the tray or another app can carry an old or cut-down PATH (Node.js installed after the desktop started, or an
+    app that was launched with its own environment), so `npm` would be "not recognized" in a command."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    found: list[str] = []
+    for hive, sub in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(hive, sub) as key:
+                value, _ = winreg.QueryValueEx(key, "Path")
+        except OSError:
+            continue
+        found += [os.path.expandvars(p.strip().strip('"')) for p in str(value).split(os.pathsep) if p.strip()]
+    return found
+
+
+def with_full_path(environment: dict[str, str]) -> dict[str, str]:
+    """`environment` with the registry's PATH folders added after the ones it has (nothing is removed or reordered)."""
+    if os.name != "nt":
+        return environment
+    key = next((k for k in environment if k.upper() == "PATH"), "PATH")
+    current = [p for p in environment.get(key, "").split(os.pathsep) if p]
+    have = {p.rstrip("\\/").lower() for p in current}
+    for entry in _registry_path_entries():
+        if entry.rstrip("\\/").lower() not in have and os.path.isdir(entry):
+            current.append(entry)
+            have.add(entry.rstrip("\\/").lower())
+    environment[key] = os.pathsep.join(current)
+    return environment
 
 
 def clean_environment(env: dict[str, str] | None = None) -> dict[str, str]:
@@ -184,7 +222,10 @@ async def run_command(command: str, cwd, timeout_s: int = DEFAULT_TIMEOUT_S, env
         popen_kw["creationflags"] = _NO_WINDOW | _NEW_GROUP
     else:
         popen_kw["start_new_session"] = True
-    environment = clean_environment(env)
+    environment = with_full_path(clean_environment(env))
+    environment.setdefault("NO_COLOR", "1")  # most tools then print plain text
+    environment.setdefault("FORCE_COLOR", "0")
+    environment.setdefault("CI", "1")  # tools that would wait for a keypress (prompts, watch mode) behave like in a build
     path_key = next((k for k in environment if k.upper() == "PATH"), "PATH")
     if os.name == "nt":  # make sure the system tools (powershell, where, git in System32 etc.) are reachable
         root = environment.get("SystemRoot") or environment.get("windir") or r"C:\Windows"
@@ -210,7 +251,7 @@ async def run_command(command: str, cwd, timeout_s: int = DEFAULT_TIMEOUT_S, env
             chunk = await proc.stdout.read(8192)
             if not chunk:
                 return
-            text = chunk.decode("utf-8", errors="replace")
+            text = _ANSI.sub("", chunk.decode("utf-8", errors="replace"))
             total += len(text)
             if head_len < HEAD_CHARS:
                 take = text[: HEAD_CHARS - head_len]
@@ -255,6 +296,27 @@ async def run_command(command: str, cwd, timeout_s: int = DEFAULT_TIMEOUT_S, env
     return CommandResult(proc.returncode, output, total, timed_out, stopped)
 
 
+_LEADING_CD = re.compile(r"""^\s*(?:cd|Set-Location)\s+(?:-Path\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;)\s*""", re.I)
+
+
+def drop_redundant_cd(command: str, folder, workspace) -> tuple[str, bool]:
+    """Models pass `folder` and also start the command with `cd <that folder>`, which fails because the command
+    already runs inside it ("Cannot find path .../app/app"). Drop the cd when its target does not exist from
+    where the command runs but is the folder it runs in."""
+    m = _LEADING_CD.match(command)
+    if not m:
+        return command, False
+    target = m.group(1) or m.group(2) or m.group(3)
+    try:
+        if (folder / target).exists():
+            return command, False
+        if workspace.resolve(target, must_exist=False).resolve() != folder.resolve():
+            return command, False
+    except Exception:
+        return command, False
+    return command[m.end():], True
+
+
 def _prepare_run(args: dict, ctx: ToolContext) -> Proposal:
     command = args["command"]
     check_command(command)
@@ -269,6 +331,7 @@ def _prepare_run(args: dict, ctx: ToolContext) -> Proposal:
     if not folder.is_dir():
         raise ToolError(f"{args.get('folder')!r} is not a folder in the workspace.")
     where = ws.relative(folder)
+    command, dropped_cd = drop_redundant_cd(command, folder, ws)
     one_line = " ".join(command.split())
     summary = f"Run in {where}: {one_line[:140]}{'...' if len(one_line) > 140 else ''}"
 
@@ -277,6 +340,8 @@ def _prepare_run(args: dict, ctx: ToolContext) -> Proposal:
         return result.text(timeout_s)
 
     shown = f"$ {command}"
+    if dropped_cd:
+        shown += "\n\n(the leading cd was left out: the command already runs in that folder)"
     if os.name == "nt" and powershell_form(command) != command:
         shown += f"\n\n(PowerShell has no && or ||; it will run as: {powershell_form(command)})"
     return Proposal(summary=summary, diff=f"{shown}\n\n(folder: {folder}; stops after {timeout_s} s)", apply=apply, always_ask=True)
@@ -290,7 +355,7 @@ register(ToolSpec(
     name=COMMAND_TOOL,
     description=("Run one Windows PowerShell 5.1 command and get its output and exit code. It runs INSIDE `folder` "
                  "(default: workspace top), so paths in the command are relative to it. && works; programs in the "
-                 "folder run by name. The user approves every run. For builds, tests, git and scripts, not for "
+                 "folder run by name. Don't `cd` into the folder you pass: you are already in it. The user approves every run. For builds, tests, git and scripts, not for "
                  "reading or writing files. System-level commands are refused."),
     parameters={"type": "object", "properties": {
         "command": {"type": "string", "description": "PowerShell command line"},

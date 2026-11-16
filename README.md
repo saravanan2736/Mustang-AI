@@ -73,13 +73,17 @@ Turn on **Agent** in the prompt bar, choose a **workspace folder**, and the mode
 | `create_file`, `edit_file` | Create a file (missing folders included), replace one, or change one exact piece of text. Each change is shown as a diff and needs your approval |
 | `run_command` | Run one Windows PowerShell command in the workspace. **Off by default**; see below |
 | `update_tasks` | A short task list the agent keeps current, shown in a **Tasks** panel above the prompt box and saved with the chat |
+| `web_search`, `fetch_page` | **Web** switch (also works in ordinary chats, asks once, then new chats start with it on): the model decides by itself when it needs current or unknown information, searches (DuckDuckGo, Bing as fallback), reads the top pages and answers with the source. Only public addresses: this computer, the local network and redirects to them are refused |
 | `get_current_time`, `calculator`, `search_history` | Small helpers |
 
+If the workspace has an `AGENTS.md` (or `CLAUDE.md`), the agent reads it first and follows the project's own build, test and style rules.
+
 **Safety model**
-- File tools only see the workspace folder. Absolute paths, `..`, drive prefixes, reserved device names, links and junctions, and the app's own backup folder are refused; searches skip hidden folders and dependency folders such as `node_modules`. The agent never creates program or script files (`.exe`, `.bat`, `.ps1`, `.js`, ...).
+- File tools only see the workspace folder. Absolute paths, `..`, drive prefixes, reserved device names, links and junctions, and the app's own backup folder are refused; searches skip hidden folders and dependency folders such as `node_modules`. The agent never creates binaries, installers, shortcuts, registry or Windows Script Host files (`.exe`, `.msi`, `.lnk`, `.reg`, `.vbs`, ...); `.js` is allowed (every web project has them) and shell scripts (`.ps1`, `.bat`, `.cmd`) only when Terminal is on.
 - Every file change needs your approval, can be undone (the previous version is kept in a hidden `.mustang-backups` folder inside the workspace), and **Approve all in this chat** covers file changes only.
 - **Terminal** is a separate switch per chat, asks before it turns on, and shows the exact command and folder for every run. Commands are never covered by "Approve all", stop after a timeout (60 s by default) and on **Stop** (the whole process tree), keep only the start and end of long output, get an environment without keys or tokens, and a short list of system-level commands (administrator, shutdown, disk formatting, registry, services, ...) is refused even when approved. **It is not a sandbox**: an approved command runs with your own permissions. Details: `docs\milestone-5\TERMINAL_ACCESS.md`.
-- The agent stops on its own after 24 tool steps per reply (a Continue button resumes), when it repeats the same call, or when its calls keep failing.
+- The agent stops on its own after 40 tool steps per reply (a Continue button resumes), when it repeats the same call, when its calls keep failing, or after six failed commands in a row. It also steers itself: a warning after three failed commands, a hint when it re-reads a file that has not changed, and a retry with "make the file smaller" when a long file write is cut off by the token limit.
+- Commands run with the user's full PATH (read from the Windows registry, so `npm`/`node` are found even if the app was started before Node was installed), plain output (colour codes removed, `NO_COLOR`, `CI=1`) and no keyboard input.
 
 **Using it well**
 - Load the model with a context of **16,384 or more**. Agent instructions and tool definitions alone take about 1,500 tokens; at 4,096 the model loses the task. The app warns about this and offers a one-click reload.

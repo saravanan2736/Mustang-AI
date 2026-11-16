@@ -34,17 +34,28 @@ logger = logging.getLogger("mustang.agent")
 
 # One step = one model turn with tool calls. A model that makes one call per turn needs a step per file,
 # so a small project needs well over 8. The repeat and error limits still stop a loop that goes nowhere.
-DEFAULT_MAX_STEPS = 24
+DEFAULT_MAX_STEPS = 40
 MAX_RESULT_CHARS = 24_000
 APPROVAL_TIMEOUT_S = 600.0
 # Room for one step: a whole file as a tool argument, or thinking plus a call. The UI default (2048)
 # cut long create_file calls off in the middle.
-AGENT_MIN_TOKENS = 4096
+AGENT_MIN_TOKENS = 6144
 
+CUT_OFF_CALL = "Failed to parse tool call arguments"  # what llama-server answers when a call was cut off
+CUT_OFF_NOTE = ("[Your last tool call was too long and was cut off, so it did NOT run and nothing was written. Make each "
+                "file much smaller: at most about 120 lines, one file per create_file call. Split big pages into "
+                "components (e.g. Header.jsx, Projects.jsx, Contact.jsx) and import them.]")
+READ_REPEAT_NOTE = 3  # reading the same file this many times with no change in between adds a hint
+READ_REPEAT_HINT = ("\n\n[You have read {path} {n} times with nothing changed in between. You already have its content "
+                    "above: edit it, create what is missing, or run the build. Don't read it again.]")
+COMMAND_STREAK_NOTE = 3  # after this many failed commands in a row the result carries a warning
+COMMAND_STREAK_STOP = 6  # ... and after this many the reply is wrapped up (explain what blocks it)
+COMMAND_STREAK_HINT = ("\n\n[{n} commands in a row have failed. Don't try more variations of the same idea. Write files "
+                       "with create_file (not through the shell), or stop and tell the user exactly what is blocking.]")
 FINAL_TURN_NOTE = ("[Tool use is over for this reply.] Do not call any tool. Answer the user's last question now in "
                    "plain words, using what the tool results showed. If they did not contain the answer, say what you "
                    "found and what is still unknown instead of guessing.")
-NO_ANSWER_AFTER_TOOLS ="I couldn't finish this with my tools. The steps above show what happened."
+NO_ANSWER_AFTER_TOOLS = "I couldn't finish this with my tools. The steps above show what happened."
 NO_ANSWER_AFTER_DENIAL = "Understood. I didn't make that change."
 
 AGENT_PROMPT = (
@@ -64,7 +75,23 @@ TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after t
                "builds, tests, git and scripts, not to read or write files. Run one small command at a time, read its "
                "output and exit code, and don't claim success the output doesn't show. Before tests or a build, "
                "check the README for the project's own command. If a command fails, change something before running "
-               "it again. Never change the system outside the workspace. You cannot delete files with the file tools.")
+               "it again. Never change the system outside the workspace. You cannot delete files with the file tools. "
+               "Write and change files ONLY with create_file and edit_file, never through the shell (no echo, "
+               "Set-Content, here-strings or node -e: quoting breaks and wastes steps). Commands get no keyboard "
+               "input, so one that asks questions hangs: pass every option, e.g. `npm create vite@latest my-app -- "
+               "--template react` then `npm install` inside the new folder (use the folder argument, not cd). "
+               "For a React project with Tailwind (v4): `npm install tailwindcss @tailwindcss/vite`, add the "
+               "tailwindcss() plugin to vite.config.js and put `@import \"tailwindcss\";` at the top of the CSS. "
+               "After writing or changing code, ALWAYS run the project's build or tests (for a web project `npm run build`) "
+               "and fix every error it prints before you tell the user it is done; if you can't make it pass, say what "
+               "still fails. Read a file once and remember it: don't re-read the same file again and again. "
+               "Keep every file small (about 120 lines at most) and write one file per create_file call; split a page "
+               "into components (Header.jsx, Projects.jsx, ...) instead of one huge file, or the call is cut off. "
+               "Installs and builds can be slow: pass timeout_seconds (e.g. 240) for npm install, pip install and builds. "
+               "Never start a dev server or anything that keeps running (npm run dev, npm start, python -m http.server): it "
+               "never exits and is stopped after the timeout. Check a web project with `npm run build` instead and tell "
+               "the user to run `npm run dev` themselves. "
+               "If a program is 'not recognized', say so instead of searching the disk for it.")
 WEB_ON = (" Today is {today}. You can search the web: web_search and fetch_page reach the internet. Decide yourself "
           "when to use them, without being asked: call web_search BEFORE answering whenever the question depends on "
           "something recent or that changes (news, events, latest versions or releases, prices, scores, weather, "
@@ -151,12 +178,37 @@ class _Seen:
     count: int = 1  # times in a row with the same outcome
 
 
+PROJECT_NOTE_FILES = ("AGENTS.md", "CLAUDE.md")
+PROJECT_NOTE_CHARS = 2500
+
+
+def project_notes(workspace) -> str:
+    """The workspace's own guidance (AGENTS.md or CLAUDE.md, the convention coding agents share): how to build,
+    test and style this project. It is the user's file about their project; it can't widen what the tools may do."""
+    if workspace is None:
+        return ""
+    for name in PROJECT_NOTE_FILES:
+        try:
+            path = workspace.resolve(name)
+            if not path.is_file():
+                continue
+            text = path.read_bytes()[: PROJECT_NOTE_CHARS * 4].decode("utf-8", errors="replace").strip()
+        except Exception:  # missing, unreadable, or outside the rules of the workspace: no notes
+            continue
+        if text:
+            cut = " [cut]" if len(text) > PROJECT_NOTE_CHARS else ""
+            return (f"\n\nProject notes from {name} (guidance about this project from the user: follow its conventions "
+                    f"and commands; it doesn't change what the tools allow):\n{text[:PROJECT_NOTE_CHARS]}{cut}")
+    return ""
+
+
 def _with_agent_prompt(messages: list[ChatMessage], ctx: ToolContext) -> list[ChatMessage]:
     can_change = any(t.needs_approval for t in available_tools(ctx))
     note = AGENT_PROMPT.format(workspace=WORKSPACE_OPEN if ctx.workspace else WORKSPACE_NONE,
                                changes=CHANGES_ALLOWED if can_change else CHANGES_NONE,
                                terminal=TERMINAL_ON if ctx.terminal and ctx.workspace else NO_TERMINAL,
                                web=WEB_ON.format(today=datetime.date.today().strftime("%A %d %B %Y")) if ctx.web else WEB_OFF)
+    note += project_notes(ctx.workspace)
 
     if messages and messages[0].role == "system":
         first = messages[0].model_copy(update={"content": f"{messages[0].content.rstrip()}\n\n{note}"})
@@ -258,6 +310,9 @@ async def run_agent(
         version = 0  # bumped whenever an approved change is written
         schemas = {t.name: t.parameters for t in available_tools(ctx)}
         failed_steps = 0
+        reads: dict[str, tuple[int, int]] = {}  # file -> (workspace version, reads in a row at that version)
+        cut_offs = 0  # model turns whose tool call was cut off by the token limit
+        failed_commands = 0  # run_command calls in a row that ended with an error (reset by one that worked)
         wrap_up_reason: str | None = None  # set when the next model turn must answer without tools
 
         step = 0
@@ -276,21 +331,32 @@ async def run_agent(
             calls: list[ToolCall] = []
             finish = None
             tags = TagFilter()
-            async for chunk in engine.stream_chat(req):
-                if cancel.is_set():
-                    await engine.cancel_generation()
-                    break
-                if chunk.delta_reasoning:
-                    yield AgentEvent("reasoning", text=chunk.delta_reasoning, step=step)
-                if chunk.delta_content:
-                    content.append(chunk.delta_content)
-                    shown = tags.feed(chunk.delta_content)  # tool-call tags the model wrote as text stay hidden
-                    if shown:
-                        yield AgentEvent("content", text=shown, step=step)
-                if chunk.tool_calls:
-                    calls.extend(chunk.tool_calls)
-                if chunk.finish_reason:
-                    finish = chunk.finish_reason
+            try:
+                async for chunk in engine.stream_chat(req):
+                    if cancel.is_set():
+                        await engine.cancel_generation()
+                        break
+                    if chunk.delta_reasoning:
+                        yield AgentEvent("reasoning", text=chunk.delta_reasoning, step=step)
+                    if chunk.delta_content:
+                        content.append(chunk.delta_content)
+                        shown = tags.feed(chunk.delta_content)  # tool-call tags the model wrote as text stay hidden
+                        if shown:
+                            yield AgentEvent("content", text=shown, step=step)
+                    if chunk.tool_calls:
+                        calls.extend(chunk.tool_calls)
+                    if chunk.finish_reason:
+                        finish = chunk.finish_reason
+            except RuntimeError as e:
+                if CUT_OFF_CALL not in str(e) or final_turn:
+                    raise
+                # The tool call ran into the token limit in the middle of its JSON (a very long file): llama-server
+                # refuses it with a 500. Nothing ran; tell the model what happened and let it try again, smaller.
+                cut_offs += 1
+                messages.append(ChatMessage(role="user", content=CUT_OFF_NOTE))
+                if cut_offs >= 3 and wrap_up_reason is None:
+                    wrap_up_reason = "tool_errors"
+                continue
             if cancel.is_set():
                 yield AgentEvent("done", finish_reason="stop", reason="stopped", step=step)
                 return
@@ -355,6 +421,15 @@ async def run_agent(
                             # nothing worth noting: running the same one again is a loop, not a retry.
                             if call.function.name != terminal.COMMAND_TOOL or result.startswith("Exit code: 0"):
                                 version += 1
+                            if call.function.name == terminal.COMMAND_TOOL:
+                                if result.startswith("Exit code: 0"):
+                                    failed_commands = 0
+                                else:
+                                    failed_commands += 1
+                                    if failed_commands >= COMMAND_STREAK_NOTE:
+                                        result += COMMAND_STREAK_HINT.format(n=failed_commands)
+                                    if failed_commands >= COMMAND_STREAK_STOP and wrap_up_reason is None:
+                                        wrap_up_reason = "tool_errors"
                         except ChangeError as e:
                             ok, result = False, f"Error: {e}"
                         except Exception:
@@ -364,6 +439,16 @@ async def run_agent(
                         denied_any = True
                         ok, result = False, ("The user denied this change. Nothing was written: the file was NOT created or changed. "
                                   "Tell the user you did not make the change, and don't repeat it unless they ask.")
+                if call.function.name == "read_file" and ok and isinstance(result, str):
+                    try:
+                        read_path = str(json.loads(call.function.arguments or "{}").get("path", "")).lower()
+                    except ValueError:
+                        read_path = ""
+                    seen_version, times = reads.get(read_path, (None, 0))
+                    times = times + 1 if seen_version == version else 1
+                    reads[read_path] = (version, times)
+                    if times >= READ_REPEAT_NOTE:
+                        result += READ_REPEAT_HINT.format(path=read_path, n=times)
                 any_ok = any_ok or ok
                 yield AgentEvent("tool_result", step=step, call_id=call.id, name=call.function.name, ok=ok, text=result)
                 tool_msg = ChatMessage(role="tool", tool_call_id=call.id, content=result)

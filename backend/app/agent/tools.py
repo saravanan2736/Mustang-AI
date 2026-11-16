@@ -495,11 +495,17 @@ register(ToolSpec(
 
 # --- workspace changes (need the user's approval every time) ----------------------------------
 
-# Never written by the agent, even with approval: files Windows would run or open as programs.
+# Never written by the agent, even with approval: files Windows would run or open as programs (installers,
+# binaries, shortcuts, registry and Windows Script Host files).
 EXECUTABLE_SUFFIXES = {
-    ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+    ".exe", ".com", ".vbs", ".vbe", ".jse", ".wsf", ".wsh",
     ".msi", ".msp", ".scr", ".pif", ".lnk", ".url", ".hta", ".cpl", ".dll", ".sys", ".reg", ".jar", ".appref-ms",
 }
+# Source and build scripts every project has. ".js" is always allowed (it is the language of web projects; the
+# user sees the file's content in the diff before it is written). The shell scripts are allowed only when the user
+# turned Terminal on, because then the agent can already propose any command, each one approved.
+ALWAYS_ALLOWED_SCRIPTS = {".js"}
+TERMINAL_SCRIPTS = {".ps1", ".psm1", ".bat", ".cmd"}
 MAX_WRITE_CHARS = 200_000
 MAX_NEW_FOLDERS = 6
 MAX_EDIT_FILE_BYTES = 1024 * 1024
@@ -507,8 +513,12 @@ MAX_DIFF_CHARS = 20_000
 _UTF8_BOM = b"\xef\xbb\xbf"
 
 
-def _check_writable_name(target: Path, path: str) -> None:
-    if target.suffix.lower() in EXECUTABLE_SUFFIXES:
+def _check_writable_name(target: Path, path: str, ctx: ToolContext | None = None) -> None:
+    suffix = target.suffix.lower()
+    if suffix in TERMINAL_SCRIPTS and not (ctx is not None and ctx.terminal):
+        raise ToolError(f"{path!r}: agent mode doesn't create or change program and script files ({target.suffix}) "
+                        "unless the user turns Terminal on.")
+    if suffix in EXECUTABLE_SUFFIXES:
         raise ToolError(f"{path!r}: agent mode doesn't create or change program and script files ({target.suffix}).")
     if target.name.lower().endswith(".mustang-tmp"):
         raise ToolError("That name is reserved.")
@@ -534,7 +544,7 @@ def _prepare_create(path: str, content: str, ctx: ToolContext):
         target = ws.resolve(path, must_exist=False)
     except WorkspaceError as e:
         raise ToolError(str(e))
-    _check_writable_name(target, path)
+    _check_writable_name(target, path, ctx)
     if len(content) > MAX_WRITE_CHARS:
         raise ToolError(f"Content is too long (max {MAX_WRITE_CHARS} characters).")
     if target.exists():
@@ -612,7 +622,7 @@ def _prepare_edit(path: str, old_text: str, new_text: str, ctx: ToolContext):
     target = _resolve(ctx, path)
     if target.is_dir():
         raise ToolError(f"{path!r} is a folder.")
-    _check_writable_name(target, path)
+    _check_writable_name(target, path, ctx)
     raw = target.read_bytes()
     if len(raw) > MAX_EDIT_FILE_BYTES:
         raise ToolError(f"{path!r} is too large to edit ({_size(len(raw))}; the limit is {_size(MAX_EDIT_FILE_BYTES)}).")
