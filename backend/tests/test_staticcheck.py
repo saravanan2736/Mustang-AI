@@ -57,3 +57,19 @@ async def test_create_file_and_edit_file_results_carry_the_warning(tmp_path):
     assert edit.startswith("Edited Foot.jsx") and "<Missing> is used but not imported" in edit
     plain = await tools._prepare_create("notes.md", "useEffect( here\n", ctx).apply("c4")
     assert "Warning" not in plain
+
+
+def test_relative_imports_that_point_nowhere_are_found(tmp_path):
+    (tmp_path / "src" / "components").mkdir(parents=True)
+    (tmp_path / "src" / "lib").mkdir()
+    for name in ("components/Hero.jsx", "index.css", "lib/index.js", "data.json"):
+        (tmp_path / "src" / name).write_text("x", encoding="utf-8")
+    (tmp_path / "src" / "App.jsx").write_text(
+        "import Hero from './components/Hero'\nimport Contact from './components/Contact'\nimport './index.css'\n"
+        "import '../styles/main.css'\nimport lib from './lib'\nimport data from './data.json'\nimport React from 'react'\n"
+        "// import X from './commented'\nexport { y } from './nothing'\n", encoding="utf-8")
+    found = staticcheck.unresolved_imports(str(tmp_path), ["src/App.jsx", "src/index.css", "src/missing.jsx"])
+    assert found == ["src/App.jsx imports ./components/Contact (no such file)",
+                     "src/App.jsx imports ../styles/main.css (no such file)",
+                     "src/App.jsx imports ./nothing (no such file)"]
+    assert staticcheck.unresolved_imports(str(tmp_path), ["src/components/Hero.jsx"]) == []

@@ -740,3 +740,27 @@ async def test_writing_some_other_file_does_not_hide_a_failed_write_and_styles_a
     engine = scripted_engine([{"calls": [BAD_WRITE]}, {"calls": [MAKE_JSX]}, {"text": "Done."}])
     await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
     assert len(engine.requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_imports_a_missing_file_blocks_the_success_report_until_it_exists(scripted_engine, ctx):
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    app = ("create_file", json.dumps({"path": "src/App.jsx", "content": "import Contact from './components/Contact'\nexport default () => <Contact />\n"}))
+    contact = ("create_file", json.dumps({"path": "src/components/Contact.jsx", "content": "export default () => <p>hi</p>\n"}))
+    engine = scripted_engine([{"calls": [app]}, {"calls": [_cmd("build-ok")]}, {"text": "All done!"},
+                              {"calls": [contact]}, {"calls": [_cmd("build-ok2")]}, {"text": "Now it is."}])
+    events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
+    note = engine.requests[3].messages[-1]
+    assert note.role == "user" and "import files that do not exist" in note.content and "./components/Contact" in note.content
+    assert (ctx.workspace.root / "src" / "components" / "Contact.jsx").exists()
+    assert events[-1].kind == "done" and events[-1].reason is None
+
+
+@pytest.mark.asyncio
+async def test_missing_import_reminders_stop_after_two(scripted_engine, ctx):
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    app = ("create_file", json.dumps({"path": "src/App.jsx", "content": "import X from './nope'\nexport default X\n"}))
+    engine = scripted_engine([{"calls": [app]}, {"text": "Done."}, {"text": "Done again."}, {"text": "Done a third time."}, {"text": "x"}])
+    events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
+    reminders = [r for r in engine.requests if r.messages[-1].role == "user" and "import files that do not exist" in r.messages[-1].content]
+    assert len(reminders) == loop.MAX_VERIFY_NUDGES and events[-1].kind == "done"

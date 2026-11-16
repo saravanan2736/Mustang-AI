@@ -68,3 +68,42 @@ def note_for(path: str, text: str) -> str:
         return ""
     return ("\nWarning: this file will crash when it runs even though a build may pass. "
             + " ".join(found) + " Fix it now with a small edit.")
+
+
+# --- relative imports that point at files that do not exist ---------------------------------------
+
+_REL_IMPORT = re.compile(r"""(?:import\s+(?:[^;'"]*?\s+from\s+)?|export\s+[^;'"]*?\s+from\s+|require\()\s*['"](\.{1,2}/[^'"]*)['"]""")
+_RESOLVE_SUFFIXES = ("", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".vue", ".svelte")
+_INDEX_NAMES = ("index.js", "index.jsx", "index.ts", "index.tsx", "index.mjs")
+
+
+def _resolves(base: str, spec: str) -> bool:
+    target = os.path.normpath(os.path.join(os.path.dirname(base), spec))
+    for suffix in _RESOLVE_SUFFIXES:
+        candidate = target + suffix
+        if os.path.isfile(candidate):
+            return True
+    return os.path.isdir(target) and any(os.path.isfile(os.path.join(target, n)) for n in _INDEX_NAMES)
+
+
+def unresolved_imports(root: str, rel_paths: list[str]) -> list[str]:
+    """For each code file given (paths relative to the workspace `root`), the relative imports ('./x', '../y.css')
+    that do not lead to an existing file: 'src/App.jsx imports ./components/Contact (no such file)'."""
+    out: list[str] = []
+    for rel in sorted(set(rel_paths)):
+        if os.path.splitext(rel)[1].lower() not in CODE_SUFFIXES:
+            continue
+        path = os.path.join(root, rel)
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read(400_001)
+        except OSError:
+            continue
+        for spec in dict.fromkeys(_REL_IMPORT.findall(_strip_comments(text))):
+            if not _resolves(path, spec):
+                out.append(f"{rel.replace(chr(92), '/')} imports {spec} (no such file)")
+    return out[:8]
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"(?<!:)//[^\n]*", " ", text)

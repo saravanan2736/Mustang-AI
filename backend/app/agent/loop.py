@@ -25,7 +25,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Literal
 
-from app.agent import pagecheck, terminal
+from app.agent import pagecheck, staticcheck, terminal
 from app.agent.tasks import prompt_section as task_section
 from app.agent.changes import ChangeError
 from app.agent.textcalls import OPEN as OPEN_TAG, TagFilter, extract_text_calls
@@ -76,6 +76,9 @@ CONFIG_FILE_HINTS = ("config", "package", "tsconfig", "eslint", "prettier", "loc
 WRITE_FAILED_NOTE = ("[These file writes failed and the files were NOT written: {files}. Write each one again (a smaller "
                      "file, or as a fenced block in your reply), or tell the user plainly that they could not be "
                      "written. Do not report the work as done.]")
+MISSING_IMPORTS_NOTE = ("[Before you finish: some files you wrote import files that do not exist: {found}. Create each missing "
+                        "file (one small file per call) or fix the import path, then build again. Do not report the work "
+                        "as done while the build would fail on these.]")
 SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".html", ".py", ".rs", ".go", ".java",
                    ".kt", ".c", ".h", ".cpp", ".cs", ".php", ".rb"}  # "the code" for the no-code check (not styles or data)
 _PATH_IN_ARGS = re.compile(r'"path"\s*:\s*"([^"]+)"')
@@ -120,7 +123,7 @@ TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after t
                "input, so one that asks questions hangs: pass every option, e.g. `npm create vite@latest my-app -- "
                "--template react` (plain JavaScript; TypeScript only if the user asks, its strict errors cost many "
                "steps) then `npm install` inside the new folder (use the folder argument, not cd). "
-               "For a React project with Tailwind (v4): `npm install tailwindcss @tailwindcss/vite`, add the "
+               "For a React project with Tailwind (v4; @apply only works with Tailwind's own utilities, never with your own class names): `npm install tailwindcss @tailwindcss/vite`, add the "
                "tailwindcss() plugin to vite.config.js and put `@import \"tailwindcss\";` at the top of the CSS. "
                "After writing or changing code, ALWAYS run the project's build or tests (for a web project `npm run build`) "
                "and fix every error it prints before you tell the user it is done; if you can't make it pass, say what "
@@ -480,6 +483,8 @@ async def run_agent(
         tool_steps = 0  # tool calls made in this reply
         no_code_nudged = False
         write_fail_nudges = 0
+        import_nudges = 0
+        written_files: set[str] = set()  # code files created or changed in this reply (workspace-relative)
         failed_writes: dict[str, str] = {}  # files whose latest create_file/edit_file failed -> the error
         unverified = False  # code was written and no successful build/test ran after it
         verify_nudges = 0
@@ -587,6 +592,14 @@ async def run_agent(
                 messages.append(ChatMessage(role="assistant", content=text or "(done)"))
                 messages.append(ChatMessage(role="user", content=WRITE_FAILED_NOTE.format(files=", ".join(sorted(failed_writes)[:6]))))
                 continue
+            if (not calls and not final_turn and written_files and ctx.workspace is not None
+                    and import_nudges < MAX_VERIFY_NUDGES and step < max_steps - 1):
+                missing = await asyncio.to_thread(staticcheck.unresolved_imports, str(ctx.workspace.root), sorted(written_files))
+                if missing:
+                    import_nudges += 1
+                    messages.append(ChatMessage(role="assistant", content=text or "(done)"))
+                    messages.append(ChatMessage(role="user", content=MISSING_IMPORTS_NOTE.format(found="; ".join(missing[:5]))))
+                    continue
             if (not calls and not final_turn and not no_code_nudged and code_changes == 0 and ctx.terminal
                     and ctx.workspace is not None and tool_steps >= MIN_STEPS_FOR_NO_CODE_CHECK
                     and step < max_steps - 1 and CREATE_REQUEST.search(_last_user_text(messages))):
@@ -651,6 +664,8 @@ async def run_agent(
                                 applied_args = {}
                             if call.function.name != terminal.COMMAND_TOOL:
                                 written = str(applied_args.get("path", ""))
+                                if written and os.path.splitext(written)[1].lower() in CODE_SUFFIXES:
+                                    written_files.add(written)
                                 if os.path.splitext(written)[1].lower() in CODE_SUFFIXES:
                                     unverified = True
                                 if (os.path.splitext(written)[1].lower() in SOURCE_SUFFIXES
