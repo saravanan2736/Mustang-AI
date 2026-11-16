@@ -19,6 +19,8 @@ APPROVAL_TIMEOUT_S leaves the workspace untouched.
 import asyncio
 import datetime
 import json
+import os
+import re
 import logging
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Literal
@@ -28,7 +30,8 @@ from app.agent.tasks import prompt_section as task_section
 from app.agent.changes import ChangeError
 from app.agent.textcalls import OPEN as OPEN_TAG, TagFilter, extract_text_calls
 from app.agent.registry import Proposal, ToolContext, ToolError, available_tools, get_tool, validate_arguments
-from app.core.engine_base import ChatCompletionRequest, ChatMessage, InferenceEngine, ToolCall, ToolCallFunction
+from app.core.engine_base import (ChatCompletionRequest, ChatMessage, EngineState, InferenceEngine, ToolCall,
+                                  ToolCallFunction)
 
 logger = logging.getLogger("mustang.agent")
 
@@ -41,10 +44,25 @@ APPROVAL_TIMEOUT_S = 600.0
 # cut long create_file calls off in the middle.
 AGENT_MIN_TOKENS = 6144
 
+ENGINE_RESTARTED = "stopped responding and is being restarted"  # what the engine raises after it restarts a hung llama-server
+MAX_ENGINE_RETRIES = 2
+ENGINE_WAIT_S = 240.0
 CUT_OFF_CALL = "Failed to parse tool call arguments"  # what llama-server answers when a call was cut off
-CUT_OFF_NOTE = ("[Your last tool call was too long and was cut off, so it did NOT run and nothing was written. Make each "
-                "file much smaller: at most about 120 lines, one file per create_file call. Split big pages into "
-                "components (e.g. Header.jsx, Projects.jsx, Contact.jsx) and import them.]")
+CUT_OFF_NOTE = ("[Your last tool call could not be read (its JSON arguments were broken or cut off), so it did NOT run and "
+                "nothing was written. Two usual causes: a double quote inside the file content that was not escaped "
+                "(inside the JSON string write every \" as \\\" and every line break as \\n; in code prefer single "
+                "quotes ' for strings and attributes), or the file was too long (keep each file under about 120 lines, "
+                "one file per create_file call, split pages into components). Try again.]")
+BROKEN_JSON_HINT = (" Inside a string value, write every double quote as \\\" and every line break as \\n; "
+                    "in code files prefer single quotes ' for strings and attributes so nothing needs escaping.")
+CODE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".css", ".scss", ".html", ".json",
+                 ".py", ".rs", ".go", ".java", ".kt", ".c", ".h", ".cpp", ".cs", ".php", ".rb"}
+VERIFY_COMMAND = re.compile(r"\b(build|test|tests|pytest|tsc|lint|check|compile|cargo\s+(build|test|check)|go\s+(build|test|vet)|"
+                            r"mvn|gradle|dotnet\s+(build|test))\b", re.I)
+VERIFY_NOTE = ("[Before you finish: you changed code in this reply but have not run a successful build or test since. "
+               "Run the project's build or tests now (for a web project `npm run build`) and fix every error it prints. "
+               "Only answer the user after it passes, or say plainly what still fails.]")
+MAX_VERIFY_NUDGES = 2
 READ_REPEAT_NOTE = 3  # reading the same file this many times with no change in between adds a hint
 READ_REPEAT_HINT = ("\n\n[You have read {path} {n} times with nothing changed in between. You already have its content "
                     "above: edit it, create what is missing, or run the build. Don't read it again.]")
@@ -69,7 +87,9 @@ WORKSPACE_OPEN = "File tools work in the user's workspace folder; paths are rela
 WORKSPACE_NONE = "No workspace folder is open, so there are no file tools."
 CHANGES_ALLOWED = ("create_file (makes missing folders, replaces an existing file) and edit_file "
                    "show the change to the user, who approves or denies each one; if denied, don't repeat "
-                   "it unless asked. Read long files in parts (start_line/end_line).")
+                   "it unless asked. Read long files in parts (start_line/end_line). File content travels inside JSON, where one "
+                   "unescaped double quote breaks the whole call: in code use single quotes for strings and JSX "
+                   "attributes.")
 NO_TERMINAL = "You cannot delete files or run programs."
 TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after the user approves it. Use it for "
                "builds, tests, git and scripts, not to read or write files. Run one small command at a time, read its "
@@ -79,7 +99,8 @@ TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after t
                "Write and change files ONLY with create_file and edit_file, never through the shell (no echo, "
                "Set-Content, here-strings or node -e: quoting breaks and wastes steps). Commands get no keyboard "
                "input, so one that asks questions hangs: pass every option, e.g. `npm create vite@latest my-app -- "
-               "--template react` then `npm install` inside the new folder (use the folder argument, not cd). "
+               "--template react` (plain JavaScript; TypeScript only if the user asks, its strict errors cost many "
+               "steps) then `npm install` inside the new folder (use the folder argument, not cd). "
                "For a React project with Tailwind (v4): `npm install tailwindcss @tailwindcss/vite`, add the "
                "tailwindcss() plugin to vite.config.js and put `@import \"tailwindcss\";` at the top of the CSS. "
                "After writing or changing code, ALWAYS run the project's build or tests (for a web project `npm run build`) "
@@ -202,6 +223,23 @@ def project_notes(workspace) -> str:
     return ""
 
 
+async def _wait_until_ready(engine: InferenceEngine, cancel: asyncio.Event, limit_s: float = ENGINE_WAIT_S) -> bool:
+    """Wait for the engine to be READY again (after a restart); False if it fails, or on timeout or Stop."""
+    waited = 0.0
+    while waited < limit_s and not cancel.is_set():
+        try:
+            state = (await engine.get_status()).state
+        except Exception:  # noqa: BLE001
+            state = None
+        if state == EngineState.READY:
+            return True
+        if state == EngineState.ERROR:
+            return False
+        await asyncio.sleep(1.0)
+        waited += 1.0
+    return False
+
+
 def _with_agent_prompt(messages: list[ChatMessage], ctx: ToolContext) -> list[ChatMessage]:
     can_change = any(t.needs_approval for t in available_tools(ctx))
     note = AGENT_PROMPT.format(workspace=WORKSPACE_OPEN if ctx.workspace else WORKSPACE_NONE,
@@ -311,6 +349,9 @@ async def run_agent(
         schemas = {t.name: t.parameters for t in available_tools(ctx)}
         failed_steps = 0
         reads: dict[str, tuple[int, int]] = {}  # file -> (workspace version, reads in a row at that version)
+        engine_retries = 0  # model turns asked again after the engine was restarted
+        unverified = False  # code was written and no successful build/test ran after it
+        verify_nudges = 0
         cut_offs = 0  # model turns whose tool call was cut off by the token limit
         failed_commands = 0  # run_command calls in a row that ended with an error (reset by one that worked)
         wrap_up_reason: str | None = None  # set when the next model turn must answer without tools
@@ -348,10 +389,22 @@ async def run_agent(
                     if chunk.finish_reason:
                         finish = chunk.finish_reason
             except RuntimeError as e:
-                if CUT_OFF_CALL not in str(e) or final_turn:
+                if ENGINE_RESTARTED in str(e) and engine_retries < MAX_ENGINE_RETRIES:
+                    # llama-server hung and was restarted. The work so far is in `messages`: wait for the engine and
+                    # ask the model for this turn again instead of throwing the whole run away.
+                    engine_retries += 1
+                    if await _wait_until_ready(engine, cancel):
+                        continue
                     raise
-                # The tool call ran into the token limit in the middle of its JSON (a very long file): llama-server
-                # refuses it with a 500. Nothing ran; tell the model what happened and let it try again, smaller.
+                if CUT_OFF_CALL not in str(e):
+                    raise
+                if final_turn:
+                    # Tools are off on the last turn, but the model wrote another (broken) call. End plainly.
+                    yield AgentEvent("content", text=NO_ANSWER_AFTER_TOOLS, step=step)
+                    yield AgentEvent("done", finish_reason="stop", reason=wrap_up_reason, step=step)
+                    return
+                # The tool call's JSON was broken or ran into the token limit (an unescaped quote in a file, or a very
+                # long file): llama-server refuses it with a 500. Nothing ran; say what happened and let it retry.
                 cut_offs += 1
                 messages.append(ChatMessage(role="user", content=CUT_OFF_NOTE))
                 if cut_offs >= 3 and wrap_up_reason is None:
@@ -380,6 +433,13 @@ async def run_agent(
                 elif not text_calls:
                     # Malformed tags: show what was written.
                     yield AgentEvent("content", text=tags.held, step=step)
+            if (not calls and not final_turn and unverified and ctx.terminal and ctx.workspace is not None
+                    and verify_nudges < MAX_VERIFY_NUDGES and step < max_steps - 1):
+                # Like a "stop" hook: the model is about to say it is done, but nothing checked its code.
+                verify_nudges += 1
+                messages.append(ChatMessage(role="assistant", content=text or "(done)"))
+                messages.append(ChatMessage(role="user", content=VERIFY_NOTE))
+                continue
             if not calls or final_turn:
                 yield AgentEvent("done", finish_reason="stop" if calls else (finish or "stop"), reason=wrap_up_reason, step=step)
                 return
@@ -421,6 +481,15 @@ async def run_agent(
                             # nothing worth noting: running the same one again is a loop, not a retry.
                             if call.function.name != terminal.COMMAND_TOOL or result.startswith("Exit code: 0"):
                                 version += 1
+                            try:
+                                applied_args = json.loads(call.function.arguments or "{}")
+                            except ValueError:
+                                applied_args = {}
+                            if call.function.name != terminal.COMMAND_TOOL:
+                                if os.path.splitext(str(applied_args.get("path", "")))[1].lower() in CODE_SUFFIXES:
+                                    unverified = True
+                            elif result.startswith("Exit code: 0") and VERIFY_COMMAND.search(str(applied_args.get("command", ""))):
+                                unverified = False
                             if call.function.name == terminal.COMMAND_TOOL:
                                 if result.startswith("Exit code: 0"):
                                     failed_commands = 0

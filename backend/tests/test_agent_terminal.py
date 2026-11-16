@@ -355,7 +355,7 @@ async def test_a_tool_call_cut_off_by_the_token_limit_is_retried_not_fatal(scrip
     assert (ctx.workspace.root / "src" / "A.jsx").exists()
     assert events[-1].kind == "done" and events[-1].reason is None
     retry = engine.requests[1].messages[-1]
-    assert retry.role == "user" and "too long and was cut off" in retry.content
+    assert retry.role == "user" and "could not be read" in retry.content and "single" in retry.content
 
 
 @pytest.mark.asyncio
@@ -414,3 +414,89 @@ async def test_rereading_a_file_with_nothing_changed_gets_a_hint(scripted_engine
     results = [e.text for e in events if e.kind == "tool_result"]
     assert "times with nothing changed" not in results[1]
     assert "3 times with nothing changed" in results[2]
+
+
+def test_create_file_refuses_a_name_that_differs_only_in_case_from_an_existing_file(tmp_path):
+    from app.agent import tools
+    ctx_ = ToolContext(workspace=Workspace(tmp_path), conversation_id="case")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "hero.tsx").write_text("x", encoding="utf-8")
+    with pytest.raises(ToolError, match="already exists.*'hero.tsx'"):
+        tools._prepare_create("src/Hero.tsx", "y", ctx_)
+    tools._prepare_create("src/hero.tsx", "y", ctx_)  # the exact name replaces it, as before
+
+
+MAKE_JSX = ("create_file", json.dumps({"path": "src/App.jsx", "content": "export default () => null\n"}))
+BUILD_OK = ("run_command", json.dumps({"command": "Write-Output build-ok"}))
+BUILD_BAD = ("run_command", json.dumps({"command": "Write-Output build-failed; exit 2"}))
+
+
+@pytest.mark.asyncio
+async def test_finishing_after_writing_code_without_a_build_gets_one_reminder(scripted_engine, ctx):
+    engine = scripted_engine([{"calls": [MAKE_JSX]}, {"text": "All done!"}, {"calls": [BUILD_OK]}, {"text": "Built fine."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert events[-1].kind == "done" and events[-1].reason is None
+    assert len(engine.requests) == 4
+    reminder = engine.requests[2].messages[-1]
+    assert reminder.role == "user" and "have not run a successful build" in reminder.content
+    assert any(e.kind == "tool_result" and e.name == "run_command" and e.ok for e in events)
+
+
+@pytest.mark.asyncio
+async def test_no_reminder_without_code_changes_or_without_terminal_or_after_a_passing_build(scripted_engine, ctx, tmp_path):
+    notes = ("create_file", json.dumps({"path": "NOTES.md", "content": "hi\n"}))
+    engine = scripted_engine([{"calls": [notes]}, {"text": "Done."}])
+    await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert len(engine.requests) == 2, "a markdown note is not code"
+
+    no_term = ToolContext(workspace=ctx.workspace, conversation_id="nt", terminal=False)
+    engine = scripted_engine([{"calls": [MAKE_JSX]}, {"text": "Done."}])
+    await _run(engine, no_term, auto_approve=True)
+    assert len(engine.requests) == 2, "without Terminal there is nothing to run"
+
+    engine = scripted_engine([{"calls": [MAKE_JSX]}, {"calls": [BUILD_OK]}, {"text": "Done."}])
+    await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert len(engine.requests) == 3, "it already built successfully after the last change"
+
+
+@pytest.mark.asyncio
+async def test_a_failing_build_keeps_the_reminder_but_it_gives_up_after_two(scripted_engine, ctx):
+    engine = scripted_engine([{"calls": [MAKE_JSX]}, {"calls": [BUILD_BAD]}, {"text": "Done?"}, {"text": "Still done."},
+                              {"text": "Really done."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    reminders = [r for r in engine.requests for m in r.messages[-1:] if m.role == "user" and "have not run a successful" in m.content]
+    assert len(reminders) == loop.MAX_VERIFY_NUDGES
+    assert events[-1].kind == "done"
+
+
+@pytest.mark.asyncio
+async def test_a_broken_call_on_the_final_turn_ends_the_reply_instead_of_crashing(scripted_engine, ctx):
+    ok_but_failing = ("run_command", json.dumps({"command": "Write-Output x; exit 4"}))
+    # Six failed commands force the wrap-up turn; there the model writes another broken call and the engine answers 500.
+    script = [{"calls": [("run_command", json.dumps({"command": f"Write-Output n{i}; exit 4"}))]} for i in range(6)] + [CUT]
+    engine = scripted_engine(script)
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True))
+    assert events[-1].kind == "done" and events[-1].reason == "tool_errors"
+    assert any(e.kind == "content" and "couldn't finish" in e.text for e in events)
+
+
+RESTARTED = {"error": "The model engine stopped responding and is being restarted. Please send your message again in a moment."}
+
+
+@pytest.mark.asyncio
+async def test_a_hung_engine_that_restarts_does_not_end_the_run(scripted_engine, ctx):
+    make = ("create_file", json.dumps({"path": "notes.txt", "content": "x\n"}))
+    engine = scripted_engine([{"calls": [make]}, RESTARTED, {"text": "Done after the restart."}])
+    events = await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
+    assert events[-1].kind == "done" and events[-1].reason is None
+    assert (ctx.workspace.root / "notes.txt").exists()
+    # the turn was asked again with the same history (nothing was lost or added)
+    assert [m.role for m in engine.requests[1].messages] == [m.role for m in engine.requests[2].messages]
+
+
+@pytest.mark.asyncio
+async def test_engine_restarts_are_retried_only_twice(scripted_engine, ctx):
+    engine = scripted_engine([RESTARTED, RESTARTED, RESTARTED])
+    with pytest.raises(RuntimeError, match="stopped responding"):
+        await _run(engine, ctx)
+    assert len(engine.requests) == loop.MAX_ENGINE_RETRIES + 1

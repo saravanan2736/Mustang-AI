@@ -548,6 +548,13 @@ def _prepare_create(path: str, content: str, ctx: ToolContext):
     if len(content) > MAX_WRITE_CHARS:
         raise ToolError(f"Content is too long (max {MAX_WRITE_CHARS} characters).")
     if target.exists():
+        # Windows names ignore case: "Hero.tsx" would silently replace "hero.tsx" and keep the old spelling, so
+        # imports written with the new spelling fail later ("already included file name ... differs only in casing").
+        asked = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]  # resolve() returns the on-disk spelling
+        actual = next((n for n in os.listdir(target.parent) if n.lower() == asked.lower()), asked)
+        if actual != asked:
+            raise ToolError(f"{path!r}: a file named {actual!r} already exists in that folder (names ignore case on "
+                            f"Windows). Use the exact name {actual!r} to replace it, or choose a different name.")
         return _prepare_replace(ws, target, path, content, ctx)
     # Missing folders on the way are created together with the file (the approval shows them).
     new_dirs: list[Path] = []
