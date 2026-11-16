@@ -79,6 +79,9 @@ WRITE_FAILED_NOTE = ("[These file writes failed and the files were NOT written: 
 MISSING_IMPORTS_NOTE = ("[Before you finish: some files you wrote import files that do not exist: {found}. Create each missing "
                         "file (one small file per call) or fix the import path, then build again. Do not report the work "
                         "as done while the build would fail on these.]")
+UNUSED_FILES_NOTE = ("[Before you finish: these files you wrote are never used by the page, because nothing imports them "
+                     "starting from the entry script: {found}. The page still shows the old content. Import and use them "
+                     "(usually in src/App.jsx), then build again. Do not report the work as done until the page uses them.]")
 SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".html", ".py", ".rs", ".go", ".java",
                    ".kt", ".c", ".h", ".cpp", ".cs", ".php", ".rb"}  # "the code" for the no-code check (not styles or data)
 _PATH_IN_ARGS = re.compile(r'"path"\s*:\s*"([^"]+)"')
@@ -484,6 +487,7 @@ async def run_agent(
         no_code_nudged = False
         write_fail_nudges = 0
         import_nudges = 0
+        unused_nudges = 0
         written_files: set[str] = set()  # code files created or changed in this reply (workspace-relative)
         failed_writes: dict[str, str] = {}  # files whose latest create_file/edit_file failed -> the error
         unverified = False  # code was written and no successful build/test ran after it
@@ -599,6 +603,14 @@ async def run_agent(
                     import_nudges += 1
                     messages.append(ChatMessage(role="assistant", content=text or "(done)"))
                     messages.append(ChatMessage(role="user", content=MISSING_IMPORTS_NOTE.format(found="; ".join(missing[:5]))))
+                    continue
+            if (not calls and not final_turn and written_files and ctx.workspace is not None
+                    and unused_nudges < MAX_VERIFY_NUDGES and step < max_steps - 1):
+                unused = await asyncio.to_thread(staticcheck.unused_files, str(ctx.workspace.root), sorted(written_files))
+                if unused:
+                    unused_nudges += 1
+                    messages.append(ChatMessage(role="assistant", content=text or "(done)"))
+                    messages.append(ChatMessage(role="user", content=UNUSED_FILES_NOTE.format(found=", ".join(unused[:6]))))
                     continue
             if (not calls and not final_turn and not no_code_nudged and code_changes == 0 and ctx.terminal
                     and ctx.workspace is not None and tool_steps >= MIN_STEPS_FOR_NO_CODE_CHECK

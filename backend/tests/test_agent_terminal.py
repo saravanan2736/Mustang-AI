@@ -764,3 +764,21 @@ async def test_missing_import_reminders_stop_after_two(scripted_engine, ctx):
     events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
     reminders = [r for r in engine.requests if r.messages[-1].role == "user" and "import files that do not exist" in r.messages[-1].content]
     assert len(reminders) == loop.MAX_VERIFY_NUDGES and events[-1].kind == "done"
+
+
+@pytest.mark.asyncio
+async def test_components_that_the_page_never_imports_block_the_success_report(scripted_engine, ctx):
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    root = ctx.workspace.root
+    (root / "src").mkdir()
+    (root / "index.html").write_text('<div id="root"></div><script type="module" src="/src/main.jsx"></script>', encoding="utf-8")
+    (root / "src" / "main.jsx").write_text("import App from './App.jsx'\n", encoding="utf-8")
+    (root / "src" / "App.jsx").write_text("export default () => 'stock'\n", encoding="utf-8")
+    hero = ("create_file", json.dumps({"path": "src/Hero.jsx", "content": "export default () => <h1>Alex</h1>\n"}))
+    wire = ("create_file", json.dumps({"path": "src/App.jsx", "content": "import Hero from './Hero'\nexport default () => <Hero />\n"}))
+    engine = scripted_engine([{"calls": [hero]}, {"calls": [_cmd("build-ok")]}, {"text": "Portfolio ready!"}, {"calls": [wire]},
+                              {"calls": [_cmd("build-ok2")]}, {"text": "Now the page uses it."}])
+    events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
+    note = engine.requests[3].messages[-1]
+    assert note.role == "user" and "never used by the page" in note.content and "src/Hero.jsx" in note.content
+    assert events[-1].kind == "done" and events[-1].reason is None

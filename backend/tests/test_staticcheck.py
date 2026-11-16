@@ -73,3 +73,32 @@ def test_relative_imports_that_point_nowhere_are_found(tmp_path):
                      "src/App.jsx imports ../styles/main.css (no such file)",
                      "src/App.jsx imports ./nothing (no such file)"]
     assert staticcheck.unresolved_imports(str(tmp_path), ["src/components/Hero.jsx"]) == []
+
+
+def _web_project(root):
+    (root / "app" / "src" / "components").mkdir(parents=True)
+    (root / "app" / "index.html").write_text('<html><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>', encoding="utf-8")
+    (root / "app" / "src" / "main.jsx").write_text("import App from './App.jsx'\nimport './index.css'\n", encoding="utf-8")
+    (root / "app" / "src" / "index.css").write_text("a{}", encoding="utf-8")
+    (root / "app" / "src" / "App.jsx").write_text("import Hero from './components/Hero'\nconst L = () => import('./components/Lazy')\n", encoding="utf-8")
+    for n in ("Hero", "Lazy", "Orphan", "About"):
+        (root / "app" / "src" / "components" / f"{n}.jsx").write_text("export default () => null\n", encoding="utf-8")
+
+
+def test_files_written_but_never_imported_from_the_entry_are_reported(tmp_path):
+    _web_project(tmp_path)
+    written = ["app/src/App.jsx", "app/src/components/Hero.jsx", "app/src/components/Lazy.jsx",
+               "app/src/components/Orphan.jsx", "app/src/components/About.jsx", "app/src/index.css"]
+    assert staticcheck.unused_files(str(tmp_path), written) == ["app/src/components/About.jsx", "app/src/components/Orphan.jsx"]
+    (tmp_path / "app" / "src" / "App.jsx").write_text(
+        "import Hero from './components/Hero'\nimport About from './components/About'\nimport Orphan from './components/Orphan'\n"
+        "const L = () => import('./components/Lazy')\n", encoding="utf-8")
+    assert staticcheck.unused_files(str(tmp_path), written) == []
+
+
+def test_unused_check_ignores_projects_without_an_entry_and_files_outside_src(tmp_path):
+    (tmp_path / "notes.js").write_text("x", encoding="utf-8")
+    assert staticcheck.unused_files(str(tmp_path), ["notes.js"]) == []  # no index.html anywhere
+    _web_project(tmp_path)
+    (tmp_path / "app" / "vite.config.js").write_text("export default {}", encoding="utf-8")
+    assert staticcheck.unused_files(str(tmp_path), ["app/vite.config.js"]) == []

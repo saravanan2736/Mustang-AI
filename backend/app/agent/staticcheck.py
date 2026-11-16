@@ -72,7 +72,7 @@ def note_for(path: str, text: str) -> str:
 
 # --- relative imports that point at files that do not exist ---------------------------------------
 
-_REL_IMPORT = re.compile(r"""(?:import\s+(?:[^;'"]*?\s+from\s+)?|export\s+[^;'"]*?\s+from\s+|require\()\s*['"](\.{1,2}/[^'"]*)['"]""")
+_REL_IMPORT = re.compile(r"""(?:import\s+(?:[^;'"]*?\s+from\s+)?|export\s+[^;'"]*?\s+from\s+|require\(|import\()\s*['"](\.{1,2}/[^'"]*)['"]""")
 _RESOLVE_SUFFIXES = ("", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".json", ".css", ".scss", ".vue", ".svelte")
 _INDEX_NAMES = ("index.js", "index.jsx", "index.ts", "index.tsx", "index.mjs")
 
@@ -107,3 +107,79 @@ def unresolved_imports(root: str, rel_paths: list[str]) -> list[str]:
 def _strip_comments(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
     return re.sub(r"(?<!:)//[^\n]*", " ", text)
+
+
+# --- files that were written but are never used by the app ----------------------------------------
+
+_SCRIPT_SRC = re.compile(r"""<script[^>]*\bsrc=["']([^"']+)["']""", re.I)
+_SKIP_DIRS = {"node_modules", "dist", "build", ".git", ".mustang-backups", "coverage"}
+
+
+def _resolve_path(base: str, spec: str) -> str | None:
+    """The file a relative import points at (as the bundler would find it), or None."""
+    target = os.path.normpath(os.path.join(os.path.dirname(base), spec))
+    for suffix in _RESOLVE_SUFFIXES:
+        if os.path.isfile(target + suffix):
+            return os.path.normpath(target + suffix)
+    if os.path.isdir(target):
+        for name in _INDEX_NAMES:
+            if os.path.isfile(os.path.join(target, name)):
+                return os.path.normpath(os.path.join(target, name))
+    return None
+
+
+def _imports_of(path: str) -> list[str]:
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read(400_001)
+    except OSError:
+        return []
+    found = []
+    for spec in dict.fromkeys(_REL_IMPORT.findall(_strip_comments(text))):
+        resolved = _resolve_path(path, spec)
+        if resolved:
+            found.append(resolved)
+    return found
+
+
+def _web_projects(root: str) -> list[tuple[str, str]]:
+    """(project folder, entry script) for each index.html under `root` (up to 3 levels) that names a script."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")]
+        if os.path.relpath(dirpath, root).count(os.sep) >= 3:
+            dirnames[:] = []
+        if "index.html" in filenames:
+            try:
+                html = open(os.path.join(dirpath, "index.html"), encoding="utf-8", errors="replace").read(200_000)
+            except OSError:
+                continue
+            m = _SCRIPT_SRC.search(html)
+            if m and not m.group(1).startswith(("http:", "https:", "//")):
+                entry = os.path.normpath(os.path.join(dirpath, m.group(1).lstrip("/")))
+                if os.path.isfile(entry):
+                    out.append((os.path.normpath(dirpath), entry))
+    return out
+
+
+def unused_files(root: str, rel_paths: list[str]) -> list[str]:
+    """Code files (paths relative to `root`) that were written under a web project's src folder but are not reachable
+    through imports from the page's entry script: written, yet the page never uses them (seen: a whole portfolio of
+    components written while the stock template kept rendering). Only checks projects that have an index.html."""
+    root = os.path.normpath(root)
+    unused: list[str] = []
+    for project, entry in _web_projects(root):
+        reachable = {entry}
+        stack = [entry]
+        while stack:
+            for dep in _imports_of(stack.pop()):
+                if dep not in reachable:
+                    reachable.add(dep)
+                    stack.append(dep)
+        src = os.path.join(project, "src") + os.sep
+        for rel in sorted(set(rel_paths)):
+            full = os.path.normpath(os.path.join(root, rel))
+            if (full.startswith(src) and full not in reachable and os.path.isfile(full)
+                    and os.path.splitext(full)[1].lower() in CODE_SUFFIXES + (".css", ".scss")
+                    and ".config." not in os.path.basename(full)):
+                unused.append(rel.replace(chr(92), "/"))
+    return unused[:8]
