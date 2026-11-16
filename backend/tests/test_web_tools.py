@@ -40,6 +40,16 @@ def test_tools_offered_only_with_web_on():
     assert get_tool("web_search", ToolContext(web=True)) is not None
 
 
+def test_prompt_tells_the_model_to_search_by_itself_only_when_web_is_on():
+    from app.agent.loop import _with_agent_prompt
+    from app.core.engine_base import ChatMessage
+    msgs = [ChatMessage(role="user", content="who won yesterday?")]
+    on = _with_agent_prompt(msgs, ToolContext(web=True))[0].content
+    off = _with_agent_prompt(msgs, ToolContext())[0].content
+    assert "web_search BEFORE answering" in on and "Today is" in on
+    assert "web_search" not in off
+
+
 def test_parse_results_unwraps_links_and_drops_ads():
     r = web.parse_results(SEARCH_HTML)
     assert [x["url"] for x in r] == ["https://example.com/a", "https://example.org/b"]
@@ -52,6 +62,11 @@ def test_html_to_text_drops_scripts_and_furniture():
     assert "Hello" in text and "Body text here." in text
     for gone in ("var x", "menu", "foot", "p{}"):
         assert gone not in text
+
+
+def test_html_to_text_drops_repeated_lines():
+    _, text = web.html_to_text("<div>b12433</div><div>b12433</div><div>Pre-release</div><div></div><div>Pre-release</div><p>Done</p>")
+    assert text.split() == ["b12433", "Pre-release", "Done"]
 
 
 @pytest.mark.parametrize("url", [
@@ -79,7 +94,8 @@ async def test_redirect_to_a_local_address_is_refused(monkeypatch):
 async def test_search_returns_numbered_results(monkeypatch):
     seen = {}
     def handler(request):
-        seen["body"] = request.content.decode()
+        if request.method == "POST":
+            seen["body"] = request.content.decode()
         return httpx.Response(200, text=SEARCH_HTML)
     monkeypatch.setattr(web, "_make_client", _client(handler))
     out = await web._web_search({"query": "qwen  latest", "max_results": 5}, ToolContext(web=True))
@@ -116,10 +132,24 @@ async def test_search_falls_back_to_bing_when_duckduckgo_blocks(monkeypatch):
         return httpx.Response(200, text=_bing_html("https://example.com/a"))
     monkeypatch.setattr(web, "_make_client", _client(handler))
     out = await web._web_search({"query": "x"}, ToolContext(web=True))
-    assert "https://example.com/a" in out and calls == ["html.duckduckgo.com", "www.bing.com"]
+    assert "https://example.com/a" in out and calls[:2] == ["html.duckduckgo.com", "www.bing.com"]
     calls.clear()  # DuckDuckGo is then skipped for a while
     await web._web_search({"query": "y"}, ToolContext(web=True))
-    assert calls == ["www.bing.com"]
+    assert calls[0] == "www.bing.com" and "html.duckduckgo.com" not in calls
+
+
+@pytest.mark.asyncio
+async def test_search_includes_the_text_of_the_top_results(monkeypatch):
+    def handler(request):
+        if request.url.host == "html.duckduckgo.com":
+            return httpx.Response(200, text=SEARCH_HTML)
+        if request.url.host == "example.com":
+            return httpx.Response(200, text=PAGE_HTML, headers={"content-type": "text/html"})
+        return httpx.Response(500, text="down")  # the second result fails: it is left out, the search still works
+    monkeypatch.setattr(web, "_make_client", _client(handler))
+    out = await web._web_search({"query": "x"}, ToolContext(web=True))
+    assert "Text of result 1 (https://example.com/a)" in out and "Body text here." in out
+    assert "Text of result 2" not in out and "Answer only from what is shown" in out
 
 
 @pytest.mark.asyncio
@@ -131,6 +161,21 @@ async def test_fetch_page_returns_text_in_parts(monkeypatch):
     assert first.startswith(web.DATA_NOTE) and "fetch_page again with start=" in first
     nxt = await web._fetch_page({"url": "https://example.com/", "start": 6000}, ctx)
     assert "Characters 6001-" in nxt
+
+
+@pytest.mark.asyncio
+async def test_page_is_retried_with_browser_headers_after_403(monkeypatch):
+    agents = []
+    def handler(request):
+        agents.append(request.headers["user-agent"])
+        if request.headers["user-agent"].startswith("Mozilla"):
+            return httpx.Response(200, text=PAGE_HTML, headers={"content-type": "text/html"})
+        return httpx.Response(403, text="no bots")
+    monkeypatch.setattr(web, "_make_client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), headers={"User-Agent": web.USER_AGENT}))
+    out = await web._fetch_page({"url": "https://example.com/"}, ToolContext(web=True))
+    assert "Body text here." in out
+    assert agents[0].startswith("MustangAI") and agents[1].startswith("Mozilla")
 
 
 @pytest.mark.asyncio

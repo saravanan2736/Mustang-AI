@@ -15,6 +15,8 @@ interface AgentBarProps {
   onToggleTerminal?: (enabled: boolean) => void;
   /** Web search is on for this chat (what the model searches for leaves this computer). */
   web?: boolean;
+  /** The user already allowed web access once, so turning it on needs no new question. */
+  webConsented?: boolean;
   onToggleWeb?: (enabled: boolean) => void;
   /** Context window of the loaded model; agent work needs at least AGENT_MIN_CONTEXT. */
   contextSize?: number;
@@ -38,6 +40,7 @@ export const AgentBar: React.FC<AgentBarProps> = ({
   terminal,
   onToggleTerminal,
   web,
+  webConsented,
   onToggleWeb,
   contextSize,
   onUseBiggerContext,
@@ -162,17 +165,16 @@ export const AgentBar: React.FC<AgentBarProps> = ({
         </span>
       )}
 
-      {enabled && (
-        <button
+      <button
           type="button"
           role="switch"
           aria-checked={Boolean(web)}
           disabled={disabled}
-          onClick={() => (web ? onToggleWeb?.(false) : setAskingWeb(true))}
+          onClick={() => (web ? onToggleWeb?.(false) : webConsented ? onToggleWeb?.(true) : setAskingWeb(true))}
           title={
             web
-              ? "Web is on: the model may search the web and read pages for current information. What it searches for leaves this computer. Click to turn off."
-              : "Let the model search the web and read pages for current information. Off by default."
+              ? "Web is on: the model searches the web by itself when it needs current information. What it searches for leaves this computer. Click to turn off."
+              : "Let the model search the web by itself when it needs current information."
           }
           className={`${toolCls} ${
             web
@@ -183,9 +185,8 @@ export const AgentBar: React.FC<AgentBarProps> = ({
           <Globe className={`w-3.5 h-3.5 ${web ? "text-accent" : "text-subtle"}`} />
           Web{web ? " on" : ""}
         </button>
-      )}
 
-      {enabled && askingWeb && !web && (
+      {askingWeb && !web && (
         <span
           role="alertdialog"
           aria-label="Allow web access"

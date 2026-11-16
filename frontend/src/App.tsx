@@ -12,6 +12,7 @@ import { TaskPanel } from "./components/TaskPanel";
 import { AGENT_CONTEXT, groupAgentMessages, tasksFromMessages } from "./services/agent";
 import { isDesktop } from "./services/connection";
 import { chooseWorkspaceFolder } from "./services/desktop";
+import { setWebAllowed, webAllowed } from "./services/webPref";
 import { useHardware } from "./hooks/useHardware";
 import { useChatStream } from "./hooks/useChatStream";
 import {
@@ -67,11 +68,13 @@ export default function App() {
   const [agentEnabled, setAgentEnabled] = useState(false);
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [terminalEnabled, setTerminalEnabled] = useState(false);
-  const [webEnabled, setWebEnabled] = useState(false);
+  const [webEnabled, setWebEnabled] = useState(() => webAllowed());
+  const [webConsented, setWebConsented] = useState(() => webAllowed());
   const [savedTasks, setSavedTasks] = useState<TaskItem[]>([]); // the agent's task list as stored with the chat
   // Chats where the user chose "Approve all" (kept for this session only, never saved).
   const [autoApproveChats, setAutoApproveChats] = useState<Record<string, boolean>>({});
-  const agentOptions = agentEnabled ? { workspace, terminal: terminalEnabled && Boolean(workspace), web: webEnabled, autoApprove: Boolean(activeConversationId && autoApproveChats[activeConversationId]) } : null;
+  // Web works in an ordinary chat too: the model gets only the web tools (plus time and calculator) and decides itself.
+  const agentOptions = agentEnabled || webEnabled ? { workspace: agentEnabled ? workspace : null, terminal: agentEnabled && terminalEnabled && Boolean(workspace), web: webEnabled, autoApprove: Boolean(activeConversationId && autoApproveChats[activeConversationId]) } : null;
   // File changes agent mode made in this chat, by tool call id (for Undo)
   const [agentChanges, setAgentChanges] = useState<Record<string, AgentChange>>({});
 
@@ -203,6 +206,7 @@ export default function App() {
         model: engineStatus?.model_name || "local-model",
         system_prompt: activeProfile?.system_prompt || "",
         profile_id: activeProfile?.id || "default",
+        web_enabled: webAllowed(),
       });
       setConversations((prev) => [created, ...prev]);
       setActiveConversationId(created.id);
@@ -210,7 +214,7 @@ export default function App() {
       setAgentEnabled(false);
       setWorkspace(null);
       setTerminalEnabled(false);
-      setWebEnabled(false);
+      setWebEnabled(webAllowed());
       setSavedTasks([]);
     } catch (err) {
       console.error("Failed to create new conversation:", err);
@@ -270,7 +274,13 @@ export default function App() {
   };
 
   const handleToggleWeb = async (enabled: boolean) => {
-    if (await saveAgentSettings({ web_enabled: enabled })) setWebEnabled(enabled);
+    if (await saveAgentSettings({ web_enabled: enabled })) {
+      setWebEnabled(enabled);
+      if (enabled) {
+        setWebAllowed(true); // asked once; new chats then start with Web on
+        setWebConsented(true);
+      }
+    }
   };
 
   const handleChooseWorkspace = async () => {
@@ -389,6 +399,7 @@ export default function App() {
           terminal={terminalEnabled}
           onToggleTerminal={handleToggleTerminal}
           web={webEnabled}
+          webConsented={webConsented}
           onToggleWeb={handleToggleWeb}
           contextSize={isReady ? engineStatus?.context_size : undefined}
           onUseBiggerContext={handleReloadBigger}

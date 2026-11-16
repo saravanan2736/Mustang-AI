@@ -17,6 +17,7 @@ APPROVAL_TIMEOUT_S leaves the workspace untouched.
 """
 
 import asyncio
+import datetime
 import json
 import logging
 from dataclasses import dataclass, field
@@ -40,7 +41,10 @@ APPROVAL_TIMEOUT_S = 600.0
 # cut long create_file calls off in the middle.
 AGENT_MIN_TOKENS = 4096
 
-NO_ANSWER_AFTER_TOOLS = "I couldn't finish this with my tools. The steps above show what happened."
+FINAL_TURN_NOTE = ("[Tool use is over for this reply.] Do not call any tool. Answer the user's last question now in "
+                   "plain words, using what the tool results showed. If they did not contain the answer, say what you "
+                   "found and what is still unknown instead of guessing.")
+NO_ANSWER_AFTER_TOOLS ="I couldn't finish this with my tools. The steps above show what happened."
 NO_ANSWER_AFTER_DENIAL = "Understood. I didn't make that change."
 
 AGENT_PROMPT = (
@@ -61,9 +65,17 @@ TERMINAL_ON = ("run_command runs one PowerShell command in the workspace after t
                "output and exit code, and don't claim success the output doesn't show. Before tests or a build, "
                "check the README for the project's own command. If a command fails, change something before running "
                "it again. Never change the system outside the workspace. You cannot delete files with the file tools.")
-WEB_ON = (" web_search and fetch_page reach the internet. Use them for anything recent or that you are not sure of "
-          "(news, versions, prices, documentation); search first, then read the best result with fetch_page, and "
-          "say which site an answer came from. Don't send private details from the chat or files in a search. ")
+WEB_ON = (" Today is {today}. You can search the web: web_search and fetch_page reach the internet. Decide yourself "
+          "when to use them, without being asked: call web_search BEFORE answering whenever the question depends on "
+          "something recent or that changes (news, events, latest versions or releases, prices, scores, weather, "
+          "people's current roles, documentation) or you are not sure of a fact; your training data is out of date, so "
+          "events before today may have happened since, and the search results are more reliable than your memory. "
+          "Don't search for things you know well (code help, maths, writing, explanations, chat). Search snippets are "
+          "short: when they don't give the answer, call fetch_page on the most relevant result (a Wikipedia, "
+          "official or news page) instead of searching again, and use at most 3 searches in all. Then answer in "
+          "your own words and name the site it came from. If nothing useful turns up, say so. Search with the "
+          "specific names and years, not general words. Don't put private details from the chat or files into a "
+          "search. ")
 WEB_OFF = ""
 CHANGES_NONE = "The tools only read; you cannot change, delete or run anything."
 
@@ -144,7 +156,7 @@ def _with_agent_prompt(messages: list[ChatMessage], ctx: ToolContext) -> list[Ch
     note = AGENT_PROMPT.format(workspace=WORKSPACE_OPEN if ctx.workspace else WORKSPACE_NONE,
                                changes=CHANGES_ALLOWED if can_change else CHANGES_NONE,
                                terminal=TERMINAL_ON if ctx.terminal and ctx.workspace else NO_TERMINAL,
-                               web=WEB_ON if ctx.web else WEB_OFF)
+                               web=WEB_ON.format(today=datetime.date.today().strftime("%A %d %B %Y")) if ctx.web else WEB_OFF)
 
     if messages and messages[0].role == "system":
         first = messages[0].model_copy(update={"content": f"{messages[0].content.rstrip()}\n\n{note}"})
@@ -253,7 +265,9 @@ async def run_agent(
             step += 1
             final_turn = wrap_up_reason is not None
             req = request.model_copy(update={  # own copy of the list: a sent request never changes
-                "messages": list(messages), "tools": tools, "tool_choice": "none" if final_turn else "auto",
+                # On the last turn tell the model plainly to answer (the note is not stored in the chat).
+                "messages": [*messages, ChatMessage(role="user", content=FINAL_TURN_NOTE)] if final_turn else list(messages),
+                "tools": tools, "tool_choice": "none" if final_turn else "auto",
                 "max_tokens": max(request.max_tokens, AGENT_MIN_TOKENS),
                 # While the agent works, "auto" means no thinking: faster, same accuracy (see engine_base).
                 "thinking": "off" if request.thinking == "auto" else request.thinking,
