@@ -454,7 +454,8 @@ async def test_no_reminder_without_code_changes_or_without_terminal_or_after_a_p
     await _run(engine, no_term, auto_approve=True)
     assert len(engine.requests) == 2, "without Terminal there is nothing to run"
 
-    engine = scripted_engine([{"calls": [MAKE_JSX]}, {"calls": [BUILD_OK]}, {"text": "Done."}])
+    fresh = ("create_file", json.dumps({"path": "src/Other.jsx", "content": "export default () => 1\n"}))
+    engine = scripted_engine([{"calls": [fresh]}, {"calls": [BUILD_OK]}, {"text": "Done."}])
     await _run(engine, ctx, lambda cid: loop.resolve_approval(cid, True), auto_approve=True)
     assert len(engine.requests) == 3, "it already built successfully after the last change"
 
@@ -664,3 +665,30 @@ async def test_no_code_reminder_only_for_create_requests_after_several_steps_and
     engine = scripted_engine(three + [{"text": "Done."}, {"text": "Nothing needed changing."}])
     events = await _run_prompt(engine, ctx, "Build a landing page", approve)
     assert len(engine.requests) == 5 and events[-1].kind == "done"
+
+
+BAD_WRITE = ("create_file", '{"path": "src/App.jsx", "content": "unterminated')
+
+
+@pytest.mark.asyncio
+async def test_finishing_right_after_a_failed_file_write_gets_a_reminder_once(scripted_engine, ctx):
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    engine = scripted_engine([{"calls": [BAD_WRITE]}, {"text": "The site is ready!"}, {"calls": [MAKE_JSX]}, {"text": "Written."}])
+    events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
+    assert (ctx.workspace.root / "src" / "App.jsx").exists()
+    note = engine.requests[2].messages[-1]
+    assert note.role == "user" and "last attempt to write a file failed" in note.content
+    # only once: a model that still just talks is allowed to finish
+    engine = scripted_engine([{"calls": [BAD_WRITE]}, {"text": "Ready."}, {"text": "Really ready."}])
+    events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
+    assert len(engine.requests) == 3 and events[-1].kind == "done"
+
+
+@pytest.mark.asyncio
+async def test_a_config_file_edit_does_not_count_as_writing_the_code(scripted_engine, ctx):
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    (ctx.workspace.root / "vite.config.js").write_text("export default {}\n", encoding="utf-8")
+    cfg = ("edit_file", json.dumps({"path": "vite.config.js", "old_text": "{}", "new_text": "{ a: 1 }"}))
+    engine = scripted_engine([{"calls": [_cmd("a")]}, {"calls": [_cmd("b")]}, {"calls": [cfg]}, {"text": "Ready!"}, {"text": "I changed only the config."}])
+    await _run_prompt(engine, ctx, "Create a site", approve, auto_approve=True)
+    assert "did not create or change any code file" in engine.requests[4].messages[-1].content

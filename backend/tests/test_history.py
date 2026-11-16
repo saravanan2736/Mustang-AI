@@ -4,7 +4,10 @@ Found in the installed app: an agent chat of ~43,000 tokens was sent whole to a 
 sent inside the window.
 """
 
-from app.core.history import NOTE, estimate_tokens, fit_messages
+import json
+
+from app.core import history
+from app.core.history import NOTE, RECENT_KEEP, estimate_tokens, fit_messages
 
 
 def _chat(turns, tool_chars=0):
@@ -98,3 +101,54 @@ def test_a_cut_tool_result_keeps_its_ending_so_a_continue_hint_survives():
             {"role": "tool", "tool_call_id": "c", "content": body}]
     out, _ = fit_messages(msgs, 4096, 1024)
     assert out[-1]["content"].endswith(hint) and "left out" in out[-1]["content"]
+
+
+# --- one long agent turn (a single user message, many tool steps) ---------------------------------
+
+def _agent_turn(steps: int, file_chars: int = 6000):
+    msgs = [{"role": "system", "content": "You are an agent."}, {"role": "user", "content": "Create a portfolio website with five projects"}]
+    for i in range(steps):
+        call_id = f"c{i}"
+        args = json.dumps({"path": f"src/F{i}.jsx", "content": "x" * file_chars})
+        msgs.append({"role": "assistant", "content": f"step {i}", "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": "create_file", "arguments": args}}]})
+        msgs.append({"role": "tool", "tool_call_id": call_id, "content": f"Created src\F{i}.jsx ({file_chars // 40} lines)."})
+    return msgs
+
+
+def _paired(msgs):
+    """Every tool message follows the assistant message that made its call (possibly after sibling results)."""
+    seen = set()
+    for m in msgs:
+        if m["role"] == "assistant":
+            seen = {c["id"] for c in m.get("tool_calls") or []}
+        elif m["role"] == "tool" and m["tool_call_id"] not in seen:
+            return False
+    return True
+
+
+def test_a_long_single_turn_of_big_file_writes_is_fitted_to_the_window():
+    msgs = _agent_turn(steps=14)  # about 14 x 2000 tokens: far more than a 16k window leaves for the prompt
+    out, dropped = history.fit_messages(msgs, 16384, 6144)
+    total = sum(history._msg_tokens(m) for m in out)
+    assert total <= 16384 - 6144 - history.SAFETY_TOKENS, total
+    assert dropped > 0
+    assert out[0]["role"] == "system" and any(m["role"] == "user" and "portfolio" in m["content"] for m in out), "the request stays"
+    assert out[-RECENT_KEEP:] == msgs[-RECENT_KEEP:], "the newest messages are untouched"
+    assert _paired(out)
+    assert "Created src" in out[0]["content"], "the digest says what was done in the steps that were left out"
+
+
+def test_old_file_contents_are_shortened_before_whole_steps_are_dropped():
+    msgs = _agent_turn(steps=9, file_chars=4000)  # a little over the budget: shortening alone is enough
+    out, dropped = history.fit_messages(msgs, 16384, 6144)
+    assert dropped == 0 and len(out) == len(msgs)
+    old_args = json.dumps([c["function"]["arguments"] for m in out[:4] for c in m.get("tool_calls") or []])
+    assert "characters left out: already written" in old_args
+    assert sum(history._msg_tokens(m) for m in out) <= 16384 - 6144 - history.SAFETY_TOKENS
+
+
+def test_a_history_that_already_fits_is_returned_unchanged():
+    msgs = _agent_turn(steps=2, file_chars=300)
+    out, dropped = history.fit_messages(msgs, 16384, 6144)
+    assert out == msgs and dropped == 0

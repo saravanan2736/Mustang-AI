@@ -19,6 +19,8 @@ PER_MESSAGE_TOKENS = 8
 SAFETY_TOKENS = 128
 TRIM_TO = 0.6  # once over the limit, keep this share of it
 OLD_TOOL_RESULT_CHARS = 800  # tool output from earlier turns is cut to this
+RECENT_KEEP = 6  # the newest messages are never shortened or dropped by the steps that follow the first one
+OLD_CALL_ARG_CHARS = 240  # a string inside an old tool call (a file the model wrote) is cut to this
 NOTE = ("Note: the earliest messages of this chat were left out to fit the context window. "
         "If something the user refers to is missing, say so and ask them to repeat it.")
 
@@ -104,6 +106,49 @@ def build_digest(dropped: list[dict]) -> str:
     return "\n".join(parts)
 
 
+def _shrink_calls(m: dict) -> dict:
+    """A copy of an assistant message whose tool calls carry long strings (file contents the model already wrote
+    to disk) with those strings replaced by a short marker. Anything else is returned as it is."""
+    calls = m.get("tool_calls")
+    if m.get("role") != "assistant" or not calls:
+        return m
+    out = []
+    changed = False
+    for c in calls:
+        fn = dict(c.get("function") or {})
+        raw = fn.get("arguments") or ""
+        if len(raw) > OLD_CALL_ARG_CHARS * 2:
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                data = {k: (f"[{len(v)} characters left out: already written]" if isinstance(v, str) and len(v) > OLD_CALL_ARG_CHARS else v)
+                        for k, v in data.items()}
+                fn["arguments"] = json.dumps(data)
+                changed = True
+        out.append({**c, "function": fn})
+    return {**m, "tool_calls": out} if changed else m
+
+
+def _drop_oldest_step(rest: list[dict]) -> tuple[list[dict], list[dict]] | None:
+    """For a conversation that is one long turn (a single user message followed by assistant tool calls and their
+    results): (rest without its oldest assistant step, the messages removed), or None if only the newest are left.
+    A step is an assistant message and the tool results that answer it, so no result loses its call."""
+    first_user = next((i for i, m in enumerate(rest) if m.get("role") == "user"), None)
+    if first_user is None:
+        return None
+    start = first_user + 1
+    if start >= len(rest) or rest[start].get("role") != "assistant":
+        return None
+    end = start + 1
+    while end < len(rest) and rest[end].get("role") == "tool":
+        end += 1
+    if len(rest) - end < RECENT_KEEP:
+        return None
+    return rest[:start] + rest[end:], rest[start:end]
+
+
 def fit_messages(messages: list[dict], n_ctx: int, max_tokens: int, tools: list | None = None) -> tuple[list[dict], int]:
     """Return (messages that fit, number of messages left out). The input list is not changed."""
     reserve = min(max_tokens, n_ctx // 3)  # room for the reply (the engine caps it at the window anyway)
@@ -123,6 +168,15 @@ def fit_messages(messages: list[dict], n_ctx: int, max_tokens: int, tools: list 
         if m.get("role") == "tool" and m.get("content"):
             m["content"] = _cut(m["content"], OLD_TOOL_RESULT_CHARS)
 
+    # 1b. Still too big: the files the model wrote are on disk, so old tool calls need not carry their content,
+    # and old tool output in the current turn can be short too. (Agent runs are one long turn full of these.)
+    if total(msgs) > budget:
+        keep_from = max(0, len(msgs) - RECENT_KEEP)
+        for i in range(keep_from):
+            msgs[i] = _shrink_calls(msgs[i])
+            if msgs[i].get("role") == "tool" and msgs[i].get("content"):
+                msgs[i] = {**msgs[i], "content": _cut(msgs[i]["content"], OLD_TOOL_RESULT_CHARS)}
+
     # 2. Leave out whole old exchanges (a user message and everything up to the next one), oldest
     # first, so a tool result never loses the call it answers.
     system = [m for m in msgs if m.get("role") == "system"]
@@ -135,7 +189,15 @@ def fit_messages(messages: list[dict], n_ctx: int, max_tokens: int, tools: list 
     while total(system + rest) > target:
         starts = [i for i, m in enumerate(rest) if m.get("role") == "user"]
         if len(starts) < 2:
-            break  # only the current turn is left
+            # Only the current turn is left. If it is a long run of tool steps, leave out its oldest steps (the
+            # request that started it stays); the digest below says what was done in them.
+            step_out = _drop_oldest_step(rest)
+            if step_out is None:
+                break
+            rest, removed = step_out
+            dropped += len(removed)
+            all_dropped += removed
+            continue
         cut = starts[1]
         dropped += cut
         all_dropped += rest[:cut]
