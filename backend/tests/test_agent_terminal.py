@@ -677,11 +677,11 @@ async def test_finishing_right_after_a_failed_file_write_gets_a_reminder_once(sc
     events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
     assert (ctx.workspace.root / "src" / "App.jsx").exists()
     note = engine.requests[2].messages[-1]
-    assert note.role == "user" and "last attempt to write a file failed" in note.content
-    # only once: a model that still just talks is allowed to finish
+    assert note.role == "user" and "failed and the files were NOT written: src/app.jsx" in note.content
+    # a model that keeps just talking is reminded at most MAX_VERIFY_NUDGES times, then allowed to finish
     engine = scripted_engine([{"calls": [BAD_WRITE]}, {"text": "Ready."}, {"text": "Really ready."}])
     events = await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
-    assert len(engine.requests) == 3 and events[-1].kind == "done"
+    assert len(engine.requests) == loop.MAX_VERIFY_NUDGES + 2 and events[-1].kind == "done"
 
 
 @pytest.mark.asyncio
@@ -718,3 +718,25 @@ async def test_a_command_that_succeeds_gets_no_source_context(ctx):
     assert ok.exit_code == 0
     assert terminal.source_context("File \"" + str(ctx.workspace.root / "a.py") + "\", line 1", ctx.workspace.root, ctx.workspace).startswith("\n\nSource around a.py:1:")
     assert terminal.source_context("see ../outside.py:3", ctx.workspace.root, ctx.workspace) == ""
+
+
+@pytest.mark.asyncio
+async def test_writing_some_other_file_does_not_hide_a_failed_write_and_styles_are_not_the_code(scripted_engine, ctx):
+    """Run 40: App.jsx failed (broken JSON), a README write succeeded, App.css was edited: it still reported success."""
+    approve = lambda cid: loop.resolve_approval(cid, True)  # noqa: E731
+    css = ctx.workspace.root / "App.css"
+    css.write_text("a { color: red }\n", encoding="utf-8")
+    edit_css = ("edit_file", json.dumps({"path": "App.css", "old_text": "red", "new_text": "blue"}))
+    readme = ("create_file", json.dumps({"path": "README.md", "content": "# x\n"}))
+    script = [{"calls": [_cmd("a")]}, {"calls": [_cmd("b")]}, {"calls": [BAD_WRITE]}, {"calls": [edit_css]}, {"calls": [readme]},
+              {"text": "Everything is ready!"}, {"calls": [MAKE_JSX]}, {"text": "Now it is written."}]
+    engine = scripted_engine(script)
+    events = await _run_prompt(engine, ctx, "Create a site", approve, auto_approve=True)
+    reminder = engine.requests[6].messages[-1]
+    assert reminder.role == "user" and "src/app.jsx" in reminder.content
+    assert (ctx.workspace.root / "src" / "App.jsx").exists()
+    assert events[-1].kind == "done"
+    # once the same file is written, nothing is left to remind about
+    engine = scripted_engine([{"calls": [BAD_WRITE]}, {"calls": [MAKE_JSX]}, {"text": "Done."}])
+    await _run_prompt(engine, ctx, "Write the app", approve, auto_approve=True)
+    assert len(engine.requests) == 3

@@ -73,9 +73,12 @@ NO_CODE_NOTE = ("[You are about to report the work as done, but in this reply yo
                 "changing, say plainly that you changed nothing. Do not describe work that was not done.]")
 MIN_STEPS_FOR_NO_CODE_CHECK = 3
 CONFIG_FILE_HINTS = ("config", "package", "tsconfig", "eslint", "prettier", "lock")  # setup files are not "the code"
-WRITE_FAILED_NOTE = ("[Your last attempt to write a file failed ({why}), so that file was NOT written. Write it again (a "
-                     "smaller file, or as a fenced block in your reply), or tell the user plainly that it could not be "
+WRITE_FAILED_NOTE = ("[These file writes failed and the files were NOT written: {files}. Write each one again (a smaller "
+                     "file, or as a fenced block in your reply), or tell the user plainly that they could not be "
                      "written. Do not report the work as done.]")
+SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".html", ".py", ".rs", ".go", ".java",
+                   ".kt", ".c", ".h", ".cpp", ".cs", ".php", ".rb"}  # "the code" for the no-code check (not styles or data)
+_PATH_IN_ARGS = re.compile(r'"path"\s*:\s*"([^"]+)"')
 MAX_VERIFY_NUDGES = 2
 READ_REPEAT_NOTE = 3  # reading the same file this many times with no change in between adds a hint
 READ_REPEAT_HINT = ("\n\n[You have read {path} {n} times with nothing changed in between. You already have its content "
@@ -476,8 +479,8 @@ async def run_agent(
         code_changes = 0  # code files created or changed in this reply
         tool_steps = 0  # tool calls made in this reply
         no_code_nudged = False
-        write_fail_nudged = False
-        last_write_failed: str | None = None  # error of the latest create_file/edit_file if it failed
+        write_fail_nudges = 0
+        failed_writes: dict[str, str] = {}  # files whose latest create_file/edit_file failed -> the error
         unverified = False  # code was written and no successful build/test ran after it
         verify_nudges = 0
         cut_offs = 0  # model turns whose tool call was cut off by the token limit
@@ -579,10 +582,10 @@ async def run_agent(
                     yield AgentEvent("content_reset", step=step)  # the code was streamed to the screen as text
                     if cleaned.strip():
                         yield AgentEvent("content", text=cleaned.strip(), step=step)
-            if (not calls and not final_turn and last_write_failed and not write_fail_nudged and step < max_steps - 1):
-                write_fail_nudged = True
+            if (not calls and not final_turn and failed_writes and write_fail_nudges < MAX_VERIFY_NUDGES and step < max_steps - 1):
+                write_fail_nudges += 1
                 messages.append(ChatMessage(role="assistant", content=text or "(done)"))
-                messages.append(ChatMessage(role="user", content=WRITE_FAILED_NOTE.format(why=last_write_failed)))
+                messages.append(ChatMessage(role="user", content=WRITE_FAILED_NOTE.format(files=", ".join(sorted(failed_writes)[:6]))))
                 continue
             if (not calls and not final_turn and not no_code_nudged and code_changes == 0 and ctx.terminal
                     and ctx.workspace is not None and tool_steps >= MIN_STEPS_FOR_NO_CODE_CHECK
@@ -650,8 +653,9 @@ async def run_agent(
                                 written = str(applied_args.get("path", ""))
                                 if os.path.splitext(written)[1].lower() in CODE_SUFFIXES:
                                     unverified = True
-                                    if not any(h in os.path.basename(written).lower() for h in CONFIG_FILE_HINTS):
-                                        code_changes += 1
+                                if (os.path.splitext(written)[1].lower() in SOURCE_SUFFIXES
+                                        and not any(h in os.path.basename(written).lower() for h in CONFIG_FILE_HINTS)):
+                                    code_changes += 1
                             elif result.startswith("Exit code: 0") and VERIFY_COMMAND.search(str(applied_args.get("command", ""))):
                                 unverified = False
                             if call.function.name == terminal.COMMAND_TOOL:
@@ -683,7 +687,17 @@ async def run_agent(
                     if times >= READ_REPEAT_NOTE:
                         result += READ_REPEAT_HINT.format(path=read_path, n=times)
                 if call.function.name in ("create_file", "edit_file"):
-                    last_write_failed = None if ok else str(result)[:160]
+                    try:
+                        target = str(json.loads(call.function.arguments or "{}").get("path", ""))
+                    except ValueError:  # broken JSON: the path is usually still readable at the start
+                        found = _PATH_IN_ARGS.search(call.function.arguments or "")
+                        target = found.group(1) if found else ""
+                    target = target.replace(chr(92), "/").lower()
+                    if target:
+                        if ok:
+                            failed_writes.pop(target, None)
+                        elif not str(result).startswith("The user denied"):
+                            failed_writes[target] = str(result)[:160]
                 any_ok = any_ok or ok
                 yield AgentEvent("tool_result", step=step, call_id=call.id, name=call.function.name, ok=ok, text=result)
                 tool_msg = ChatMessage(role="tool", tool_call_id=call.id, content=result)
