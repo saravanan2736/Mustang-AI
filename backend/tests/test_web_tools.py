@@ -72,6 +72,7 @@ def test_html_to_text_drops_repeated_lines():
 @pytest.mark.parametrize("url", [
     "http://127.0.0.1:8000/api/models", "http://localhost/", "http://[::1]/", "http://10.0.0.5/", "http://192.168.1.1/",
     "http://169.254.169.254/latest/meta-data", "file:///c:/windows/win.ini", "ftp://example.com/", "http://user:pw@example.com/",
+    "http://[64:ff9b::7f00:1]:8000/", "http://[64:ff9b::c0a8:101]/", "http://[2002:7f00:1::]/", "http://[::ffff:127.0.0.1]/",
 ])
 @pytest.mark.asyncio
 async def test_local_and_odd_addresses_are_refused(url, monkeypatch):

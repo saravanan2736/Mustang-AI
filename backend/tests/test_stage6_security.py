@@ -63,6 +63,13 @@ def test_anti_ssrf_disallowed_cidrs_coverage():
         "224.0.0.1",
         "255.255.255.255",
         "ff02::1",
+        # IPv6 addresses that carry a private IPv4 address (NAT64, IPv4-mapped, 6to4), and local-use NAT64
+        "64:ff9b::127.0.0.1",
+        "64:ff9b::192.168.1.1",
+        "64:ff9b::169.254.169.254",
+        "::ffff:10.0.0.1",
+        "2002:7f00:1::",
+        "64:ff9b:1::808:808",
     ]
 
     for ip in prohibited_ips:
@@ -73,6 +80,7 @@ def test_anti_ssrf_disallowed_cidrs_coverage():
         "1.1.1.1",
         "140.82.121.4",  # GitHub
         "2600:1f18:43b6:ec00::",  # Public IPv6
+        "64:ff9b::18.213.84.241",  # NAT64 form of a public IPv4 address (IPv6-only and mobile networks)
     ]
 
     for ip in allowed_public_ips:

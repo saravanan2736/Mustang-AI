@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 import httpx
 
 from app.agent.registry import ToolContext, ToolError, ToolSpec, register
+from app.core.netguard import is_ip_allowed
 
 SEARCH_URL = "https://html.duckduckgo.com/html/"
 BING_URL = "https://www.bing.com/search"
@@ -69,16 +70,6 @@ def _make_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=HTTP_TIMEOUT_S, headers={"User-Agent": user_agent(), "Accept-Language": "en"})
 
 
-def _public(ip: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip.split("%")[0])
-    except ValueError:
-        return False
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
-        addr = addr.ipv4_mapped
-    return addr.is_global and not addr.is_multicast
-
-
 async def check_public_url(url: str) -> str:
     """The URL if it is http(s) on a public address; ToolError otherwise."""
     parts = urlparse(url.strip())
@@ -100,7 +91,7 @@ async def check_public_url(url: str) -> str:
         except socket.gaierror:
             raise ToolError(f"Could not find the website {host}.")
         ips = [i[4][0] for i in infos]
-    if not ips or not all(_public(ip) for ip in ips):
+    if not ips or not all(is_ip_allowed(ip) for ip in ips):
         raise ToolError("That address is not on the public internet (this computer or a local network); it is not fetched.")
     return url.strip()
 

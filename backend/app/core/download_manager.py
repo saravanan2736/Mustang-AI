@@ -28,6 +28,7 @@ from app.config import settings
 from app.core.gguf_parser import parse_gguf_metadata
 from app.core.hf_client import validate_hf_filename, validate_hf_repo_id
 from app.core.model_library import generate_stable_model_id, scan_models_directory
+from app.core.netguard import DISALLOWED_CIDRS, is_ip_allowed  # noqa: F401 (re-exported)
 from app.db.database import get_db
 
 logger = logging.getLogger("mustang.downloads")
@@ -65,56 +66,6 @@ def can_transition(current: str, target: str) -> bool:
     """Verifies whether a state machine transition is valid."""
     allowed = VALID_TRANSITIONS.get(current, set())
     return target in allowed
-
-
-DISALLOWED_CIDRS = [
-    # IPv4
-    ipaddress.ip_network("0.0.0.0/8"),          # Current network
-    ipaddress.ip_network("10.0.0.0/8"),          # RFC 1918 Private
-    ipaddress.ip_network("100.64.0.0/10"),       # RFC 6598 Carrier-Grade NAT
-    ipaddress.ip_network("127.0.0.0/8"),         # RFC 1122 Loopback
-    ipaddress.ip_network("169.254.0.0/16"),      # RFC 3927 Link-Local
-    ipaddress.ip_network("172.16.0.0/12"),       # RFC 1918 Private
-    ipaddress.ip_network("192.0.0.0/24"),        # RFC 6890 IETF Protocol Assignments
-    ipaddress.ip_network("192.0.2.0/24"),        # RFC 5737 Documentation (TEST-NET-1)
-    ipaddress.ip_network("192.168.0.0/16"),      # RFC 1918 Private
-    ipaddress.ip_network("198.18.0.0/15"),       # RFC 2544 Benchmarking
-    ipaddress.ip_network("198.51.100.0/24"),     # RFC 5737 Documentation (TEST-NET-2)
-    ipaddress.ip_network("203.0.113.0/24"),      # RFC 5737 Documentation (TEST-NET-3)
-    ipaddress.ip_network("224.0.0.0/4"),         # RFC 5771 Multicast
-    ipaddress.ip_network("240.0.0.0/4"),         # RFC 1112 Reserved / Class E
-    ipaddress.ip_network("255.255.255.255/32"),  # Broadcast
-    # IPv6
-    ipaddress.ip_network("::1/128"),             # Loopback
-    ipaddress.ip_network("::/128"),              # Unspecified
-    ipaddress.ip_network("64:ff9b::/96"),        # IPv4-IPv6 Translation
-    ipaddress.ip_network("100::/64"),            # Discard-Only Prefix
-    ipaddress.ip_network("2001:db8::/32"),       # Documentation
-    ipaddress.ip_network("fc00::/7"),            # Unique Local Unicast (ULA)
-    ipaddress.ip_network("fe80::/10"),           # Link-Local Unicast
-    ipaddress.ip_network("ff00::/8"),            # Multicast
-]
-
-
-def is_ip_allowed(ip_str: str) -> bool:
-    """Verifies that an IP string represents a globally routable, public address."""
-    try:
-        ip = ipaddress.ip_address(ip_str)
-        if (
-            ip.is_loopback
-            or ip.is_private
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        ):
-            return False
-        for net in DISALLOWED_CIDRS:
-            if ip in net:
-                return False
-        return True
-    except ValueError:
-        return False
 
 
 class PinningSafeNetworkBackend(AnyIOBackend):
