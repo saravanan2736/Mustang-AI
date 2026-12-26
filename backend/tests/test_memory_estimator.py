@@ -4,6 +4,10 @@ Verifies mathematical models, architecture guards, and disclaimer preservation.
 """
 
 from pathlib import Path
+
+import pytest
+
+from app.config import settings
 from app.core.memory_estimator import (
     MemoryEstimateResult,
     estimate_model_memory,
@@ -37,9 +41,9 @@ def test_real_model_memory_estimation_and_component_consistency():
     verifies separated K and V dimension resolution, component-to-total consistency,
     and FlashAttention scaling.
     """
-    real_path = Path("S:/Mustang AI/models/qwen2.5-0.5b-instruct-q4_k_m.gguf")
+    real_path = settings.MODELS_DIR / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
     if not real_path.exists():
-        return
+        pytest.skip("test model not present")
 
     # 1. FlashAttention Enabled (Default)
     res_fa_on = estimate_model_memory(
@@ -80,9 +84,9 @@ def test_real_model_separate_kv_quantization():
     Validates independent quantization precision for Key and Value cache
     on actual model GGUF (e.g. q8_0 K, q4_0 V).
     """
-    real_path = Path("S:/Mustang AI/models/qwen2.5-0.5b-instruct-q4_k_m.gguf")
+    real_path = settings.MODELS_DIR / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
     if not real_path.exists():
-        return
+        pytest.skip("test model not present")
 
     res_quant = estimate_model_memory(
         real_path,

@@ -12,7 +12,7 @@ BACKEND = "http://127.0.0.1:18000"
 
 
 async def main():
-    token_file = Path("S:/Mustang AI/backend/run/.mustang_token")
+    token_file = Path(__file__).resolve().parent / "run" / ".mustang_token"
     if token_file.exists():
         token = token_file.read_text("utf-8").strip()
     else:

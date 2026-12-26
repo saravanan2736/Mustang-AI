@@ -1,9 +1,8 @@
 """Free-RAM check for the part of a model that runs on the CPU."""
 
-from pathlib import Path
-
 import pytest
 
+from app.config import settings
 from app.core.memory_estimator import assess_ram_fit, estimate_model_memory
 
 
@@ -26,7 +25,7 @@ def test_not_enough_will_page():
 
 @pytest.mark.parametrize("free_mb,expected", [(30000, "OK"), (500, "WILL_PAGE")])
 def test_estimate_reports_ram_status(monkeypatch, free_mb, expected):
-    real = Path("S:/Mustang AI/models/qwen2.5-0.5b-instruct-q4_k_m.gguf")
+    real = settings.MODELS_DIR / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
     if not real.exists():
         pytest.skip("test model not present")
 
